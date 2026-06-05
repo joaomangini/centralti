@@ -1,0 +1,67 @@
+{
+  "name": "centralti",
+  "version": "0.1.0",
+  "description": "CentralTI - Plataforma unificada de inventário e monitoramento de TI hospitalar",
+  "main": "main.js",
+  "author": "joaomangini",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "build": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@novnc/novnc": "^1.7.0",
+    "@whiskeysockets/baileys": "^7.0.0-rc13",
+    "net-snmp": "^3.26.3",
+    "pino": "^10.3.1",
+    "qrcode": "^1.5.4",
+    "ws": "^8.21.0",
+    "xlsx": "^0.18.5"
+  },
+  "build": {
+    "appId": "br.com.centralti",
+    "productName": "CentralTI",
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "signingHashAlgorithms": null,
+      "sign": null
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "pt_BR"
+      ],
+      "language": "1046"
+    },
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "src/**/*",
+      "assets/**/*",
+      "node_modules/**/*",
+      "!node_modules/electron/**/*",
+      "!node_modules/electron-builder/**/*"
+    ]
+  }
+}

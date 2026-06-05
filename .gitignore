@@ -1,0 +1,12 @@
+node_modules/
+dist/
+out/
+*.log
+.DS_Store
+Thumbs.db
+
+# Licenciamento — a chave PRIVADA e licenças de exemplo NUNCA vão para o Git
+tools/private-key.pem
+tools/*.pem
+tools/exemplo-licenca.txt
+license.key

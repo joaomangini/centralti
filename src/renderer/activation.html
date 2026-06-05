@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Ativar CentralTI</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0f1422; color: #e6e9f0; height: 100vh;
+      display: flex; align-items: center; justify-content: center; padding: 24px;
+    }
+    .card {
+      width: 100%; max-width: 480px; background: #171d2e;
+      border: 1px solid #283149; border-radius: 14px; padding: 28px 26px;
+      box-shadow: 0 14px 40px rgba(0,0,0,.45);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+    .brand h1 { font-size: 20px; margin: 0; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #34d399; }
+    .sub { color: #9aa3b8; font-size: 13px; margin: 0 0 20px; }
+    .state {
+      border-radius: 10px; padding: 12px 14px; font-size: 13.5px; margin-bottom: 18px;
+      border: 1px solid #283149; background: #1d2336;
+    }
+    .state.warn { border-color: #7c5a16; background: #2a230f; color: #f3d18a; }
+    .state.bad  { border-color: #7a2d2d; background: #2a1414; color: #f0a8a8; }
+    label { display: block; font-size: 12px; color: #9aa3b8; margin: 0 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+    .mid {
+      display: flex; gap: 8px; align-items: stretch; margin-bottom: 18px;
+    }
+    .mid code {
+      flex: 1; background: #0f1422; border: 1px solid #283149; border-radius: 8px;
+      padding: 12px; font-size: 16px; letter-spacing: 1px; color: #cfe0ff; user-select: all;
+    }
+    textarea {
+      width: 100%; min-height: 96px; resize: vertical; background: #0f1422;
+      border: 1px solid #283149; border-radius: 8px; color: #e6e9f0; padding: 11px;
+      font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; word-break: break-all;
+    }
+    button {
+      border: 0; border-radius: 8px; padding: 11px 16px; font-size: 14px; font-weight: 600;
+      cursor: pointer; background: #2b3450; color: #e6e9f0;
+    }
+    button:hover { background: #34406a; }
+    button.primary { background: #3b6cff; color: #fff; }
+    button.primary:hover { background: #295bf0; }
+    button:disabled { opacity: .5; cursor: default; }
+    .actions { display: flex; gap: 10px; margin-top: 16px; }
+    .actions .primary { flex: 1; }
+    .msg { font-size: 13px; margin-top: 14px; min-height: 18px; }
+    .msg.ok { color: #6ee7a8; }
+    .msg.err { color: #f0a8a8; }
+    .foot { margin-top: 20px; font-size: 12px; color: #6b7388; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand"><span class="dot"></span><h1>CentralTI</h1></div>
+    <p class="sub">Ativação de licença</p>
+
+    <div id="state" class="state">Verificando licença…</div>
+
+    <label>ID desta máquina (envie ao fornecedor)</label>
+    <div class="mid">
+      <code id="mid">————</code>
+      <button id="copy" title="Copiar">Copiar</button>
+    </div>
+
+    <label for="key">Chave de licença</label>
+    <textarea id="key" placeholder="Cole aqui a chave que você recebeu…"></textarea>
+
+    <div class="actions">
+      <button id="activate" class="primary">Ativar</button>
+    </div>
+    <div id="msg" class="msg"></div>
+
+    <p class="foot" id="foot">
+      Para adquirir ou renovar a licença, informe o <b>ID desta máquina</b> ao fornecedor.
+    </p>
+  </div>
+
+  <script src="activation.js"></script>
+</body>
+</html>

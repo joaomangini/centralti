@@ -1,0 +1,1842 @@
+'use strict';
+
+/* ===================================================================
+   CentralTI — controlador da UI (renderer)
+   =================================================================== */
+
+const State = {
+  db: null,
+  settings: null,
+  view: 'dashboard',
+  onLeave: null   // cleanup da view atual (subscriptions, timers)
+};
+
+const TITLES = {
+  dashboard: 'Dashboard',
+  inventario: 'Inventário',
+  monitoramento: 'Monitoramento',
+  relatorios: 'Relatórios',
+  whatsapp: 'WhatsApp',
+  config: 'Configurações'
+};
+
+/* ----------------------------- util ----------------------------- */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const el = (tag, attrs = {}, html = '') => {
+  const n = document.createElement(tag);
+  Object.entries(attrs).forEach(([k, v]) => {
+    if (k === 'class') n.className = v;
+    else if (k === 'dataset') Object.assign(n.dataset, v);
+    else n.setAttribute(k, v);
+  });
+  if (html) n.innerHTML = html;
+  return n;
+};
+
+function flashSaved(msg = 'Salvo') {
+  const hint = $('#savedHint');
+  hint.textContent = '✓ ' + msg;
+  hint.classList.add('show');
+  setTimeout(() => hint.classList.remove('show'), 1400);
+}
+
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function persist(name, opts = {}) {
+  await window.api.setCollection(name, State.db[name]);
+  if (opts.history) addHistory(opts.history);
+  flashSaved(opts.msg);
+}
+
+function addHistory(entry) {
+  State.db.history.unshift({ id: uid(), ts: new Date().toISOString(), ...entry });
+  if (State.db.history.length > 1000) State.db.history.length = 1000;
+  window.api.setCollection('history', State.db.history);
+}
+
+/* ----------------------------- Modal ----------------------------- */
+
+function openModal({ title, fields, values = {}, onSubmit, submitLabel = 'Salvar', onClose }) {
+  const back = el('div', { class: 'modal-backdrop' });
+  const modal = el('div', { class: 'modal' });
+
+  const head = el('div', { class: 'modal-head' }, `<h3>${esc(title)}</h3>`);
+  const xBtn = el('button', { class: 'x', title: 'Fechar' }, '&times;');
+  head.appendChild(xBtn);
+
+  const body = el('div', { class: 'modal-body' });
+  fields.forEach((f) => {
+    const wrap = el('label', { class: 'field' + (f.full ? ' full' : '') });
+    wrap.appendChild(el('span', { class: f.required ? 'req' : '' }, esc(f.label)));
+    let input;
+    if (f.type === 'select') {
+      input = el('select');
+      (f.options || []).forEach(([v, t]) => {
+        const o = el('option', { value: v }, esc(t));
+        if ((values[f.name] ?? f.default ?? '') === v) o.selected = true;
+        input.appendChild(o);
+      });
+    } else if (f.type === 'textarea') {
+      input = el('textarea');
+      input.value = values[f.name] || f.default || '';
+    } else {
+      input = el('input', { type: f.type || 'text' });
+      input.value = values[f.name] || f.default || '';
+      if (f.placeholder) input.placeholder = f.placeholder;
+    }
+    input.name = f.name;
+    wrap.appendChild(input);
+    body.appendChild(wrap);
+  });
+
+  const foot = el('div', { class: 'modal-foot' });
+  const cancel = el('button', { class: 'btn' }, 'Cancelar');
+  const save = el('button', { class: 'btn btn-primary' }, esc(submitLabel));
+  foot.appendChild(cancel);
+  foot.appendChild(save);
+
+  modal.appendChild(head);
+  modal.appendChild(body);
+  modal.appendChild(foot);
+  back.appendChild(modal);
+  document.body.appendChild(back);
+
+  let done = false; // true quando enviado com sucesso (não dispara onClose)
+  function onEsc(e) { if (e.key === 'Escape') close(); }
+  const close = () => {
+    back.remove();
+    document.removeEventListener('keydown', onEsc);
+    if (!done && onClose) onClose();
+  };
+  xBtn.onclick = close;
+  cancel.onclick = close;
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  document.addEventListener('keydown', onEsc);
+
+  save.onclick = () => {
+    const data = {};
+    fields.forEach((f) => {
+      const input = body.querySelector(`[name="${f.name}"]`);
+      data[f.name] = (input.value || '').trim();
+    });
+    const missing = fields.filter((f) => f.required && !data[f.name]);
+    if (missing.length) {
+      const first = body.querySelector(`[name="${missing[0].name}"]`);
+      first.focus();
+      first.style.borderColor = 'var(--danger)';
+      return;
+    }
+    done = true;
+    onSubmit(data, close);
+  };
+
+  const firstInput = body.querySelector('input, select, textarea');
+  if (firstInput) firstInput.focus();
+}
+
+function confirmDialog(msg, onYes, onNo) {
+  openModal({
+    title: 'Confirmar',
+    fields: [],
+    submitLabel: 'Confirmar',
+    onSubmit: (_d, close) => { close(); onYes(); },
+    onClose: onNo
+  });
+  const body = document.querySelector('.modal-backdrop:last-child .modal-body');
+  if (body) { body.style.display = 'block'; body.appendChild(el('p', { class: 'muted' }, esc(msg))); }
+}
+
+/* ----------------------------- boot ----------------------------- */
+
+async function boot() {
+  State.db = await window.api.getAll();
+  State.settings = await window.api.getSettings();
+  applyTheme(State.settings.theme || 'escuro');
+
+  const info = await window.api.appInfo();
+  $('#appVersion').textContent = 'v' + info.version;
+
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => navigate(btn.dataset.view));
+  });
+
+  navigate('dashboard');
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme === 'claro' ? 'claro' : 'escuro');
+}
+
+function navigate(view) {
+  if (State.onLeave) { try { State.onLeave(); } catch (_) {} State.onLeave = null; }
+
+  State.view = view;
+  document.querySelectorAll('.nav-item').forEach((b) =>
+    b.classList.toggle('active', b.dataset.view === view));
+  $('#viewTitle').textContent = TITLES[view] || view;
+
+  const root = $('#view');
+  root.innerHTML = '';
+  ({
+    dashboard:     renderDashboard,
+    inventario:    renderInventario,
+    monitoramento: renderMonitoramento,
+    relatorios:    renderRelatorios,
+    whatsapp:      renderWhatsapp,
+    config:        renderConfig
+  }[view] || renderDashboard)(root);
+}
+
+/* ----------------------------- Dashboard ----------------------------- */
+
+function renderDashboard(root) {
+  const { devices = [], toners = [] } = State.db;
+  const maquinas   = devices.filter((d) => d.tipo === 'maquina').length;
+  const impressoras = devices.filter((d) => d.tipo === 'impressora').length;
+  const tonersEstoque = toners.filter((t) => t.status === 'Em estoque' || t.status === 'Em uso').length;
+  const low = State.settings.lowStockThreshold ?? 2;
+
+  const porModelo = {};
+  toners.forEach((t) => {
+    if (t.status === 'Descartado') return;
+    const key = `${t.marca || ''} ${t.modelo || ''}`.trim() || '—';
+    porModelo[key] = (porModelo[key] || 0) + 1;
+  });
+  const baixos = Object.entries(porModelo).filter(([, q]) => q < low).length;
+
+  const cards = [
+    { label: 'Máquinas', value: maquinas, accent: 'var(--primary)', ico: '<path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/>' },
+    { label: 'Impressoras', value: impressoras, accent: 'var(--ok)', ico: '<path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/>' },
+    { label: 'Toners cadastrados', value: tonersEstoque, accent: 'var(--warn)', ico: '<path d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>' },
+    { label: 'Modelos c/ estoque baixo', value: baixos, accent: 'var(--danger)', ico: '<path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>' }
+  ];
+
+  const grid = el('div', { class: 'cards' });
+  cards.forEach((c) => {
+    grid.appendChild(el('div', { class: 'card', style: `--accent:${c.accent}` }, `
+      <div class="card-top">
+        <div class="card-ico"><svg viewBox="0 0 24 24">${c.ico}</svg></div>
+      </div>
+      <div class="card-value">${c.value}</div>
+      <div class="card-label">${c.label}</div>
+    `));
+  });
+  root.appendChild(grid);
+
+  renderPendencias(root);
+
+  const isEmpty = devices.length === 0 && toners.length === 0;
+  root.appendChild(el('div', { class: 'panel' }, `
+    <h2>Bem-vindo ao CentralTI</h2>
+    <p class="muted">
+      Plataforma única de TI do hospital: o <strong>inventário</strong> (máquinas,
+      impressoras e toners) e o <strong>monitoramento ao vivo</strong> das máquinas
+      no mesmo cadastro.
+    </p>
+    ${isEmpty ? '<p class="muted">Ainda não há dados. Vá em <strong>Inventário</strong> para cadastrar a primeira máquina.</p>' : ''}
+  `));
+}
+
+/* ----------------------------- Inventário ----------------------------- */
+
+function placeholder(root, titulo, descricao) {
+  root.appendChild(el('div', { class: 'panel' }, `
+    <h2>${titulo}</h2>
+    <div class="placeholder-note"><p>${descricao}</p></div>
+  `));
+}
+
+const Inv = { seg: 'maquina', search: '', setor: '' };
+
+const ICONS = {
+  maquina:   '<path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/>',
+  impressora:'<path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/>',
+  toner:     '<path d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>'
+};
+
+const SEGMENTS = [
+  { key: 'maquina',   label: 'Máquinas',   coll: 'devices' },
+  { key: 'impressora',label: 'Impressoras', coll: 'devices' },
+  { key: 'toner',     label: 'Toners',      coll: 'toners'  }
+];
+
+const SCHEMAS = {
+  maquina: [
+    { name: 'nome',      label: 'Nome / Etiqueta', required: true, placeholder: 'Ex.: PC-RECEPCAO-01' },
+    { name: 'setor',     label: 'Setor',            placeholder: 'Ex.: Recepção' },
+    { name: 'host',      label: 'Host (IP ou nome p/ monitorar)', placeholder: 'Ex.: 192.168.0.50' },
+    { name: 'vncPorta',  label: 'Porta VNC',        placeholder: 'Padrão: 5900', default: '5900' },
+    { name: 'vncSenha',  label: 'Senha VNC',        type: 'password', default: 'teste' },
+    { name: 'usuario',   label: 'Usuário' },
+    { name: 'patrimonio',label: 'Patrimônio' },
+    { name: 'obs',       label: 'Observações', type: 'textarea', full: true }
+  ],
+  impressora: [
+    { name: 'nome',       label: 'Nome / Etiqueta', required: true, placeholder: 'Ex.: IMP-FARMACIA' },
+    { name: 'setor',      label: 'Setor' },
+    { name: 'modelo',     label: 'Modelo',  placeholder: 'Ex.: HP LaserJet M428' },
+    { name: 'ip',         label: 'IP' },
+    { name: 'serie',      label: 'Número de série' },
+    { name: 'patrimonio', label: 'Patrimônio' },
+    { name: 'tonerModelo',label: 'Toner que usa', placeholder: 'Ex.: HP CF259A' },
+    { name: 'obs',        label: 'Observações', type: 'textarea', full: true }
+  ],
+  toner: [
+    { name: 'marca',  label: 'Marca',  required: true, placeholder: 'Ex.: HP' },
+    { name: 'modelo', label: 'Modelo', required: true, placeholder: 'Ex.: CF259A' },
+    { name: 'status', label: 'Status', type: 'select', default: 'Em estoque',
+      options: [['Em estoque','Em estoque'],['Em uso','Em uso'],['Descartado','Descartado']] },
+    { name: 'setor',     label: 'Setor' },
+    { name: 'impressora',label: 'Impressora (se em uso)' },
+    { name: 'obs',       label: 'Observações', type: 'textarea', full: true }
+  ]
+};
+
+function invItems(seg) {
+  if (seg === 'toner') return State.db.toners;
+  return State.db.devices.filter((d) => d.tipo === seg);
+}
+
+function invFiltered() {
+  const seg = Inv.seg;
+  const q   = Inv.search.toLowerCase();
+  return invItems(seg).filter((it) => {
+    if (Inv.setor && (it.setor || '') !== Inv.setor) return false;
+    if (!q) return true;
+    // não varre campos sensíveis (ex.: senha VNC)
+    return Object.entries(it).some(([k, v]) => k !== 'vncSenha' && String(v).toLowerCase().includes(q));
+  });
+}
+
+function renderInventario(root) {
+  renderPendencias(root);
+  if (Inv.seg === 'toner') renderTonerStock(root);
+
+  const seg = el('div', { class: 'segment' });
+  SEGMENTS.forEach((s) => {
+    const b = el('button', { class: Inv.seg === s.key ? 'active' : '' },
+      `<svg viewBox="0 0 24 24">${ICONS[s.key]}</svg>${s.label}`);
+    b.onclick = () => { Inv.seg = s.key; Inv.search = ''; Inv.setor = ''; navigate('inventario'); };
+    seg.appendChild(b);
+  });
+  root.appendChild(seg);
+
+  // contadores de chamados (toner/manutenção) no topo das Impressoras
+  if (Inv.seg === 'impressora') {
+    const cs = chamadoStats();
+    const bar = el('div', { class: 'rel-summary' });
+    [
+      [cs.mesToner, 'Trocas de toner (mês)', 'var(--warn)'],
+      [cs.mesReparo, 'Manutenções (mês)', 'var(--primary)'],
+      [cs.totToner, 'Toner (total)', 'var(--text-dim)'],
+      [cs.totReparo, 'Manutenção (total)', 'var(--text-dim)']
+    ].forEach(([v, l, c]) => {
+      bar.appendChild(el('div', { class: 'rel-stat' },
+        `<span class="rel-stat-val" style="color:${c}">${v}</span><span class="rel-stat-lbl">${l}</span>`));
+    });
+    root.appendChild(bar);
+  }
+
+  const toolbar = el('div', { class: 'toolbar' });
+  const search = el('div', { class: 'search' },
+    '<svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 10-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1114 9.5 4.5 4.5 0 019.5 14z"/></svg>');
+  const searchInput = el('input', { type: 'text', placeholder: 'Buscar...' });
+  searchInput.value = Inv.search;
+  searchInput.oninput = () => { Inv.search = searchInput.value; refreshTable(); };
+  search.appendChild(searchInput);
+  toolbar.appendChild(search);
+
+  const setores = [...new Set(invItems(Inv.seg).map((i) => i.setor).filter(Boolean))].sort();
+  const setorSel = el('select');
+  setorSel.appendChild(el('option', { value: '' }, 'Todos os setores'));
+  setores.forEach((s) => {
+    const o = el('option', { value: s }, s);
+    if (Inv.setor === s) o.selected = true;
+    setorSel.appendChild(o);
+  });
+  setorSel.onchange = () => { Inv.setor = setorSel.value; refreshTable(); };
+  toolbar.appendChild(setorSel);
+
+  if (Inv.seg === 'impressora') {
+    const snmpAll = el('button', { class: 'btn' },
+      '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg> Atualizar contadores');
+    snmpAll.onclick = () => readAllPrinters(snmpAll);
+    toolbar.appendChild(snmpAll);
+  }
+
+  const novoBtn = el('button', { class: 'btn btn-primary' },
+    '<svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Novo');
+  novoBtn.onclick = () => openItemForm(Inv.seg);
+  toolbar.appendChild(novoBtn);
+
+  root.appendChild(toolbar);
+
+  const panel = el('div', { class: 'panel' });
+  panel.id = 'tablePanel';
+  root.appendChild(panel);
+  refreshTable();
+}
+
+function refreshTable() {
+  const panel = $('#tablePanel');
+  if (!panel) return;
+  panel.innerHTML = '';
+  const items = invFiltered();
+  const total = invItems(Inv.seg).length;
+
+  const count = el('div', { class: 'result-count' },
+    `Mostrando ${items.length} de ${total} ${SEGMENTS.find((s) => s.key === Inv.seg).label.toLowerCase()}`);
+  count.style.marginBottom = '12px';
+  panel.appendChild(count);
+
+  if (!items.length) {
+    panel.appendChild(el('div', { class: 'empty' }, `
+      <svg viewBox="0 0 24 24">${ICONS[Inv.seg]}</svg>
+      <p>${total === 0 ? 'Nada cadastrado ainda.' : 'Nenhum resultado para o filtro.'}</p>
+    `));
+    return;
+  }
+
+  const cols = {
+    maquina:   ['Nome', 'Setor', 'Host', 'Usuário'],
+    impressora:['Nome', 'Setor', 'Modelo', 'IP', 'Toner', 'Contador'],
+    toner:     ['Marca / Modelo', 'Status', 'Setor', 'Impressora']
+  }[Inv.seg];
+
+  const tbl = el('table', { class: 'tbl' });
+  tbl.appendChild(el('thead', {}, `<tr>${cols.map((c) => `<th>${c}</th>`).join('')}<th></th></tr>`));
+  const tbody = el('tbody');
+
+  items.forEach((it) => {
+    const tr = el('tr');
+    let cells = '';
+    if (Inv.seg === 'maquina') {
+      cells = `<td><strong>${esc(it.nome)}</strong></td><td>${esc(it.setor)||'—'}</td>
+               <td>${esc(it.host)||'—'}</td><td>${esc(it.usuario)||'—'}</td>`;
+    } else if (Inv.seg === 'impressora') {
+      const ipCell = it.ip
+        ? `<button class="link-ip" title="Abrir ${esc(it.ip)} no Edge">${esc(it.ip)}</button>`
+        : '—';
+      const cont = it.snmp && it.snmp.counter != null ? Number(it.snmp.counter).toLocaleString('pt-BR') : '—';
+      cells = `<td><strong>${esc(it.nome)}</strong></td><td>${esc(it.setor)||'—'}</td>
+               <td>${esc(it.modelo)||'—'}</td><td>${ipCell}</td>
+               <td>${tonerSummary(it.snmp)}</td><td>${cont}</td>`;
+    } else {
+      const st  = it.status || 'Em estoque';
+      const cls = st === 'Em uso' ? 'ok' : st === 'Descartado' ? 'dim' : 'warn';
+      cells = `<td><strong>${esc(it.marca)} ${esc(it.modelo)}</strong></td>
+               <td><span class="badge ${cls}">${esc(st)}</span></td>
+               <td>${esc(it.setor)||'—'}</td><td>${esc(it.impressora)||'—'}</td>`;
+    }
+
+    let extraBtns = '';
+    if (Inv.seg === 'impressora') {
+      extraBtns =
+        `<button class="icon-btn whats" title="Pedir toner / reparo (WhatsApp)"><svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg></button>` +
+        `<button class="icon-btn snmp" title="Ler toner/contador (SNMP)"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></button>`;
+    }
+    tr.innerHTML = cells + `<td><div class="actions">${extraBtns}
+      <button class="icon-btn edit" title="Editar"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
+      <button class="icon-btn del"  title="Remover"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+    </div></td>`;
+    tr.querySelector('.edit').onclick = () => openItemForm(Inv.seg, it);
+    tr.querySelector('.del').onclick  = () => removeItem(Inv.seg, it);
+    const ipBtn = tr.querySelector('.link-ip');
+    if (ipBtn) ipBtn.onclick = () => window.api.openInEdge('http://' + it.ip);
+    const sBtn = tr.querySelector('.snmp');
+    if (sBtn) {
+      if (it.snmp && it.snmp.at) sBtn.title = `Última leitura: ${fmtTime(it.snmp.at)}${it.snmp.ok ? '' : ' (sem resposta)'}`;
+      sBtn.onclick = () => readPrinterSnmp(it, sBtn);
+    }
+    const wBtn = tr.querySelector('.whats');
+    if (wBtn) wBtn.onclick = (e) => printerWhatsMenu(e.clientX, e.clientY, it);
+    tbody.appendChild(tr);
+  });
+  tbl.appendChild(tbody);
+  panel.appendChild(tbl);
+}
+
+function openItemForm(seg, item = null) {
+  const segLabel = SEGMENTS.find((s) => s.key === seg).label.replace(/s$/, '');
+  openModal({
+    title: (item ? 'Editar ' : 'Novo ') + segLabel.toLowerCase(),
+    fields: SCHEMAS[seg],
+    values: item || {},
+    onSubmit: (data, close) => {
+      if (seg === 'toner') {
+        if (item) { Object.assign(item, data); }
+        else { State.db.toners.push({ id: uid(), criadoEm: new Date().toISOString(), ...data }); }
+        persist('toners', { msg: item ? 'Toner atualizado' : 'Toner cadastrado',
+          history: { tipo: item ? 'Edição' : 'Cadastro', alvo: `Toner ${data.marca} ${data.modelo}` } });
+      } else {
+        if (item) { Object.assign(item, data); }
+        else { State.db.devices.push({ id: uid(), tipo: seg, criadoEm: new Date().toISOString(), ...data }); }
+        persist('devices', { msg: item ? 'Atualizado' : 'Cadastrado',
+          history: { tipo: item ? 'Edição' : 'Cadastro', alvo: `${segLabel} ${data.nome}` } });
+      }
+      close();
+      navigate('inventario');
+    }
+  });
+}
+
+function removeItem(seg, item) {
+  const nome = seg === 'toner' ? `${item.marca} ${item.modelo}` : item.nome;
+  confirmDialog(`Remover "${nome}"? Esta ação não pode ser desfeita.`, () => {
+    if (seg === 'toner') {
+      State.db.toners = State.db.toners.filter((t) => t.id !== item.id);
+      persist('toners', { msg: 'Removido', history: { tipo: 'Remoção', alvo: `Toner ${nome}` } });
+    } else {
+      State.db.devices = State.db.devices.filter((d) => d.id !== item.id);
+      persist('devices', { msg: 'Removido', history: { tipo: 'Remoção', alvo: `${seg} ${nome}` } });
+    }
+    navigate('inventario');
+  });
+}
+
+/* --------------------- impressoras: SNMP + Edge --------------------- */
+
+function tonerSummary(snmp) {
+  if (!snmp || !snmp.toners || !snmp.toners.length) {
+    return (snmp && snmp.error) ? `<span class="muted" title="${esc(snmp.error)}">sem SNMP</span>` : '—';
+  }
+  const title = esc(snmp.toners.map((t) =>
+    `${t.desc}: ${t.pct >= 0 ? t.pct + '%' : (t.pct === -3 ? 'OK' : '?')}`).join(' · '));
+  const known = snmp.toners.filter((t) => typeof t.pct === 'number' && t.pct >= 0);
+  if (!known.length) {
+    return snmp.toners.some((t) => t.pct === -3) ? `<span class="badge ok" title="${title}">OK</span>` : '—';
+  }
+  const min = Math.min(...known.map((t) => t.pct));
+  const cls = min < 10 ? 'danger' : min < 25 ? 'warn' : 'ok';
+  return `<span class="badge ${cls}" title="${title}">${min}%</span>`;
+}
+
+async function readPrinterSnmp(device, btn) {
+  if (!device.ip) { alert('Esta impressora não tem IP cadastrado.'); return; }
+  if (btn) { btn.disabled = true; btn.classList.add('spin'); }
+  try {
+    // Leitura SNMP — erro aqui significa que a impressora não respondeu
+    device.snmp = await window.api.printer.read(device.ip);
+  } catch (e) {
+    device.snmp = { ok: false, error: e.message || 'erro', at: new Date().toISOString() };
+  }
+  try {
+    // Guarda — erro aqui não apaga os dados lidos acima
+    await window.api.setCollection('devices', State.db.devices);
+  } catch (_) {}
+  refreshTable();
+  flashSaved(device.snmp && device.snmp.ok ? 'Lido: ' + device.nome : 'Sem SNMP em ' + device.ip);
+}
+
+async function readAllPrinters(btn) {
+  const lista = State.db.devices.filter((d) => d.tipo === 'impressora' && d.ip);
+  if (!lista.length) { alert('Nenhuma impressora com IP cadastrado.'); return; }
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  let ok = 0, fail = 0;
+  try {
+    // Leituras em paralelo (lotes de 5) — muito mais rápido que sequencial
+    const BATCH = 5;
+    for (let i = 0; i < lista.length; i += BATCH) {
+      const lote = lista.slice(i, i + BATCH);
+      btn.innerHTML = `Lendo ${Math.min(i + BATCH, lista.length)}/${lista.length}…`;
+      await Promise.all(lote.map(async (p) => {
+        try {
+          p.snmp = await window.api.printer.read(p.ip);
+          if (p.snmp.ok) ok++; else fail++;
+        } catch (e) {
+          p.snmp = { ok: false, error: e.message || 'erro', at: new Date().toISOString() };
+          fail++;
+        }
+      }));
+      try { await window.api.setCollection('devices', State.db.devices); } catch (_) {}
+      refreshTable();
+    }
+    flashSaved(`Contadores: ${ok} lidos, ${fail} sem resposta`);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+  }
+}
+
+// Estatísticas de chamados (toner/manutenção) a partir do histórico.
+function chamadoStats() {
+  const now = new Date();
+  const ym = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  const s = { mesToner: 0, mesReparo: 0, totToner: 0, totReparo: 0 };
+  (State.db.history || []).forEach((h) => {
+    if (h.tipo !== 'Chamado') return;
+    const noMes = (h.ts || '').slice(0, 7) === ym;
+    if (h.kind === 'toner') { s.totToner++; if (noMes) s.mesToner++; }
+    else if (h.kind === 'reparo') { s.totReparo++; if (noMes) s.mesReparo++; }
+  });
+  return s;
+}
+
+/* --------------------- pedidos via WhatsApp --------------------- */
+
+function sanitizeWhats(num) {
+  let d = String(num || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.length <= 11) d = '55' + d; // adiciona DDI do Brasil se faltar
+  return d;
+}
+
+// Confirma e ENVIA a mensagem automaticamente pelo bot do WhatsApp.
+// meta = { kind: 'toner'|'reparo', device } — registra o chamado no histórico.
+async function confirmAndSend(text, titulo, meta = {}) {
+  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
+  const num = sanitizeWhats(State.settings.fornecedorWhats);
+  if (!num) {
+    alert('Configure o WhatsApp da ' + fornecedor + ' em Configurações.');
+    navigate('config');
+    return;
+  }
+  const st = await window.api.whatsapp.status();
+  if (st.status !== 'connected') {
+    alert('O WhatsApp não está conectado. Vá na aba WhatsApp e clique em "Conectar".');
+    navigate('whatsapp');
+    return;
+  }
+
+  const back = el('div', { class: 'modal-backdrop' });
+  const modal = el('div', { class: 'modal' });
+  modal.style.maxWidth = '460px';
+  modal.innerHTML = `
+    <div class="modal-head"><h3>${esc(titulo || ('Enviar para ' + fornecedor))}</h3><button class="x" title="Fechar">&times;</button></div>
+    <div class="modal-body" style="display:block">
+      <p class="muted">Enviar para <b>${esc(fornecedor)}</b> pelo WhatsApp:</p>
+      <div class="whats-msg-preview">${esc(text)}</div>
+    </div>
+    <div class="modal-foot"></div>`;
+  back.appendChild(modal);
+  document.body.appendChild(back);
+
+  const close = () => { back.remove(); document.removeEventListener('keydown', onEsc); };
+  function onEsc(e) { if (e.key === 'Escape') close(); }
+  document.addEventListener('keydown', onEsc);
+  modal.querySelector('.x').onclick = close;
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+
+  const foot = modal.querySelector('.modal-foot');
+  const cancel = el('button', { class: 'btn' }, 'Cancelar');
+  cancel.onclick = close;
+  const send = el('button', { class: 'btn btn-primary' }, 'Enviar');
+  let _sending = false; // guarda contra duplo envio
+  // Dá baixa de 1 toner do estoque (se for pedido de troca) e registra o chamado.
+  // Separado do envio: o Baileys às vezes ENTREGA a mensagem mas falha o ack
+  // (ligação instável) → não podemos perder o registo nesses casos.
+  async function registrarBaixaEChamado() {
+    let tonerDescontado = null;
+    if (meta.kind === 'toner' && meta.device && meta.device.tonerModelo) {
+      const modelo = meta.device.tonerModelo.trim().toLowerCase();
+      const idx = State.db.toners.findIndex((t) =>
+        t.status === 'Em estoque' &&
+        `${t.marca || ''} ${t.modelo || ''}`.trim().toLowerCase().includes(modelo)
+      );
+      if (idx >= 0) {
+        State.db.toners[idx].status = 'Em uso';
+        State.db.toners[idx].impressora = meta.device.nome;
+        State.db.toners[idx].setor = meta.device.setor || '';
+        tonerDescontado = `${State.db.toners[idx].marca} ${State.db.toners[idx].modelo}`;
+        await window.api.setCollection('toners', State.db.toners);
+      }
+    }
+    addHistory({
+      tipo: 'Chamado',
+      kind: meta.kind || '',
+      alvo: meta.device ? meta.device.nome : (titulo || 'Pedido'),
+      setor: meta.device ? (meta.device.setor || '') : '',
+      titulo: titulo || 'Pedido',
+      toner: tonerDescontado || undefined
+    });
+    // Re-renderiza a vista atual p/ atualizar já os contadores (toner/chamados)
+    // e o stock — sem isto o ecrã só mudava ao trocar de aba e voltar.
+    try { navigate(State.view); } catch (_) {}
+  }
+
+  send.onclick = async () => {
+    if (_sending) return;
+    _sending = true;
+    send.disabled = true; send.textContent = 'Enviando…';
+    // Numa rede instável o envio pode PENDURAR (o Baileys entrega a mensagem mas
+    // a promessa nunca resolve) — corremos com timeout p/ a UI não ficar presa.
+    let r;
+    try {
+      r = await Promise.race([
+        window.api.whatsapp.send(State.settings.fornecedorWhats, text),
+        new Promise((resolve) => setTimeout(
+          () => resolve({ ok: false, error: 'sem confirmação em 15s (timeout)' }), 15000))
+      ]);
+    } catch (e) {
+      r = { ok: false, error: (e && e.message) || 'erro' };
+    }
+    if (r && r.ok) {
+      flashSaved('Enviado para ' + fornecedor);
+      await registrarBaixaEChamado();
+      close();
+    } else {
+      // Envio não confirmado: a mensagem pode ter saído na mesma (ligação instável).
+      // Pergunta se deve registar o chamado/baixa de toner mesmo assim.
+      const msgErro = (r && r.error) || 'erro desconhecido';
+      const registar = confirm(
+        'Não consegui confirmar a entrega no WhatsApp (' + msgErro + ').\n\n' +
+        'Com ligação instável, a mensagem costuma chegar ao fornecedor mesmo assim.\n\n' +
+        'Registar a troca de toner / chamado mesmo assim?'
+      );
+      if (registar) {
+        await registrarBaixaEChamado();
+        flashSaved('Registado (envio não confirmado)');
+        close();
+      } else {
+        _sending = false;
+        send.disabled = false; send.textContent = 'Enviar';
+      }
+    }
+  };
+  foot.appendChild(cancel);
+  foot.appendChild(send);
+}
+
+function printerInfoLines(d) {
+  const contador = d.snmp && d.snmp.counter != null ? Number(d.snmp.counter).toLocaleString('pt-BR') : '—';
+  const serie = d.serie || (d.snmp && d.snmp.serial) || '—';
+  return `🖨️ Impressora: ${d.nome}\n` +
+         `🏥 Setor: ${d.setor || '—'}\n` +
+         `📋 Modelo: ${d.modelo || '—'}\n` +
+         `🔢 Nº de série: ${serie}\n` +
+         `📄 Contador: ${contador}`;
+}
+
+function printerWhatsMenu(x, y, device) {
+  closeCtxMenu();
+  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
+  const menu = el('div', { class: 'ctx-menu' });
+  const item = (label, svg, handler) => {
+    const b = el('button', {}, `<svg viewBox="0 0 24 24">${svg}</svg>${label}`);
+    b.onclick = () => { closeCtxMenu(); handler(); };
+    return b;
+  };
+
+  menu.appendChild(item('Pedir troca de toner',
+    '<path d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>',
+    () => confirmAndSend(`Olá, ${fornecedor}! Solicito *troca de toner*:\n\n` + printerInfoLines(device) + `\n🎨 Toner: ${device.tonerModelo || '—'}`, 'Pedir troca de toner', { kind: 'toner', device })));
+  menu.appendChild(item('Solicitar reparo / manutenção',
+    '<path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/>',
+    () => promptRepair(device)));
+
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  document.body.appendChild(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+  setTimeout(() => document.addEventListener('click', closeCtxMenu, { once: true }), 0);
+}
+
+function promptRepair(device) {
+  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
+  openModal({
+    title: 'Solicitar reparo — ' + device.nome,
+    fields: [{ name: 'problema', label: 'Descreva o problema', type: 'textarea', full: true, required: true,
+      placeholder: 'Ex.: puxando 2 folhas, manchando a impressão, atolando papel, não liga…' }],
+    submitLabel: 'Enviar no WhatsApp',
+    onSubmit: (data, close) => {
+      close();
+      confirmAndSend(`Olá, ${fornecedor}! Solicito *reparo/manutenção*:\n\n` + printerInfoLines(device) + `\n\n⚠️ Problema: ${data.problema}`, 'Solicitar reparo', { kind: 'reparo', device });
+    }
+  });
+}
+
+/* --------------------- aba WhatsApp (bot: conecta 1x e envia automático) --------------------- */
+
+const WA_STATUS_TXT = {
+  connected:    '🟢 Conectado',
+  connecting:   '🟡 Conectando…',
+  qr:           '🟡 Aguardando leitura do QR',
+  disconnected: '🔴 Desconectado'
+};
+
+async function renderWhatsapp(root) {
+  const panel = el('div', { class: 'panel' });
+  panel.style.textAlign = 'center';
+  panel.appendChild(el('h2', {}, 'WhatsApp — envio automático'));
+  const statusEl = el('div', { class: 'wa-status' });
+  const body = el('div', {});
+  panel.appendChild(statusEl);
+  panel.appendChild(body);
+  root.appendChild(panel);
+
+  const render = async (st) => {
+    statusEl.textContent = WA_STATUS_TXT[st.status] || st.status;
+    statusEl.className = 'wa-status ' + st.status;
+    body.innerHTML = '';
+
+    if (st.status === 'connected') {
+      body.appendChild(el('p', { class: 'muted' },
+        'Conectado. Os botões de Toner/Reparo nas impressoras enviam o pedido automaticamente para o fornecedor.'));
+      const out = el('button', { class: 'btn btn-danger' }, 'Desconectar / trocar número');
+      out.onclick = () => confirmDialog('Desconectar este WhatsApp do CentralTI?',
+        async () => { await window.api.whatsapp.logout(); });
+      body.appendChild(out);
+    } else if (st.status === 'qr' && st.qr) {
+      body.appendChild(el('p', { class: 'muted' },
+        'No celular: WhatsApp → Aparelhos conectados → Conectar aparelho, e escaneie o código:'));
+      const img = el('img', { width: '260', height: '260', alt: 'QR' });
+      img.style.cssText = 'background:#fff;border-radius:14px;padding:12px;margin:8px auto;display:block';
+      body.appendChild(img);
+      try { img.src = await window.api.qr.generate(st.qr, 360); } catch (_) {}
+    } else {
+      body.appendChild(el('p', { class: 'muted' }, st.status === 'connecting'
+        ? 'Conectando ao WhatsApp… aguarde o QR aparecer.'
+        : 'Conecte o WhatsApp uma vez para o app poder enviar os pedidos sozinho.'));
+      if (st.error && st.status === 'disconnected') {
+        const errEl = el('p', { style: 'color:#c0392b;font-size:0.85em;word-break:break-all;margin:8px 0' }, '⚠ ' + st.error);
+        body.appendChild(errEl);
+      }
+      // botão sempre presente — durante "conectando" serve para forçar nova tentativa
+      const b = el('button', { class: 'btn btn-primary' },
+        st.status === 'connecting' ? 'Tentar de novo' : 'Conectar WhatsApp');
+      b.onclick = async () => { b.disabled = true; b.textContent = 'Conectando…'; await window.api.whatsapp.connect(); };
+      body.appendChild(b);
+    }
+  };
+
+  await render(await window.api.whatsapp.status());
+  const listener = window.api.whatsapp.onEvent((st) => render(st));
+  State.onLeave = () => { window.api.whatsapp.offEvent(listener); };
+}
+
+/* --------------------- Pendências & estoque de toner --------------------- */
+
+function computePendencias() {
+  const pend = [];
+  const low  = State.settings.lowStockThreshold ?? 2;
+
+  const porModelo = {};
+  State.db.toners.forEach((t) => {
+    if (t.status !== 'Em estoque') return;
+    const key = `${t.marca || ''} ${t.modelo || ''}`.trim() || '—';
+    porModelo[key] = (porModelo[key] || 0) + 1;
+  });
+  Object.entries(porModelo).forEach(([modelo, q]) => {
+    if (q < low) pend.push({ crit: q === 0, txt: `Estoque baixo: ${modelo}`, sub: `${q} em estoque (mínimo ${low})` });
+  });
+
+  State.db.devices.filter((d) => d.tipo === 'impressora' && !d.tonerModelo)
+    .forEach((i) => pend.push({ crit: false, txt: `Impressora sem toner definido: ${i.nome}`, sub: i.setor || 'sem setor' }));
+
+  return pend;
+}
+
+function renderPendencias(root) {
+  const pend = computePendencias();
+  if (!pend.length) return;
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(el('h2', {}, `⚠ Pendências (${pend.length})`));
+  const list = el('div', { class: 'pend-list' });
+  pend.forEach((p) => {
+    list.appendChild(el('div', { class: 'pend-item' + (p.crit ? ' crit' : '') }, `
+      <div class="pend-txt">${esc(p.txt)}<small>${esc(p.sub)}</small></div>
+    `));
+  });
+  panel.appendChild(list);
+  root.appendChild(panel);
+}
+
+function renderTonerStock(root) {
+  const porModelo = {};
+  State.db.toners.forEach((t) => {
+    if (t.status === 'Descartado') return;
+    const key = `${t.marca || ''} ${t.modelo || ''}`.trim() || '—';
+    porModelo[key] = (porModelo[key] || 0) + 1;
+  });
+  const entries = Object.entries(porModelo).sort((a, b) => a[0].localeCompare(b[0]));
+  if (!entries.length) return;
+  const low = State.settings.lowStockThreshold ?? 2;
+
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(el('h2', {}, 'Estoque de toner por modelo'));
+  const grid = el('div', { class: 'stock-grid' });
+  entries.forEach(([modelo, q]) => {
+    grid.appendChild(el('div', { class: 'stock-item' + (q < low ? ' low' : '') }, `
+      <div class="qtd">${q}</div><div class="nome">${esc(modelo)}</div>
+    `));
+  });
+  panel.appendChild(grid);
+  root.appendChild(panel);
+}
+
+/* ========================= Monitoramento ========================= */
+
+const Mon = {
+  state:     {},
+  _listener: null,
+  _timer:    null,
+  _nextTick: null,
+  search:    '',
+  openGroup: null,     // setor aberto (accordion) — só ele transmite ao vivo
+  live:      new Map() // deviceId -> RFB ao vivo
+};
+
+function barColorClass(pct) {
+  if (pct === null || pct === undefined) return '';
+  if (pct >= 90) return 'danger';
+  if (pct >= 70) return 'warn';
+  return '';
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function monMachines() { return State.db.devices.filter((d) => d.tipo === 'maquina'); }
+
+function monGroups() {
+  const q = Mon.search.toLowerCase();
+  const list = monMachines().filter((d) => d.host &&
+    (!q || (d.nome + ' ' + (d.setor || '') + ' ' + d.host).toLowerCase().includes(q)));
+  const g = {};
+  list.forEach((d) => { const s = d.setor || 'Sem setor'; (g[s] = g[s] || []).push(d); });
+  return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+}
+
+function metricRowHtml(lbl, key) {
+  return `<div class="mon-metric-row">
+    <span class="mon-metric-lbl">${lbl}</span>
+    <div class="mon-bar"><div class="mon-bar-fill" data-bar="${key}" style="width:0%"></div></div>
+    <span class="mon-metric-val" data-val="${key}" style="color:var(--text-dim)">N/D</span>
+  </div>`;
+}
+
+function buildMonCard(device) {
+  const card = el('div', { class: 'mon-card', dataset: { id: device.id } });
+  card.innerHTML = `
+    <div class="mc-header">
+      <span class="mc-dots"><i style="color:#ef4444">●</i><i style="color:#f59e0b">●</i><i style="color:#22c55e">●</i></span>
+      <span class="mc-name">${esc(device.nome)}</span>
+      <span class="mc-sector">${esc(device.setor || '')}</span>
+    </div>
+    <div class="mon-live"><div class="mon-live-msg">iniciando…</div></div>
+    <div class="mc-stats">
+      <span data-stat="ping">—</span><span class="mc-sep">|</span>
+      <span data-stat="cpu">CPU —</span><span class="mc-sep">|</span>
+      <span data-stat="ram">RAM —</span><span class="mc-sep">|</span>
+      <span data-stat="uptime">—</span><span class="mc-sep">|</span>
+      <span data-stat="res">—</span><span class="mc-sep">|</span>
+      <span data-stat="disk">—</span>
+    </div>
+    <div class="mc-footer">
+      <span class="mc-host">${esc(device.host || '—')}:${esc(device.vncPorta || '5900')}</span>
+      <span class="mc-user" data-user>—</span>
+      <span class="mc-badge waiting" data-badge>◌ Aguardando</span>
+    </div>`;
+
+  card.addEventListener('contextmenu', (e) => { e.preventDefault(); showCardMenu(e.clientX, e.clientY, device, card); });
+  card.addEventListener('dblclick', () => openVncViewer(device));
+
+  const live = card.querySelector('.mon-live');
+  live.onclick = () => openVncViewer(device);
+  updateCard(card, Mon.state[device.id]);
+  startLive(device, live, card);
+  return card;
+}
+
+function _uptimeStr(boot) {
+  if (!boot) return null;
+  try {
+    const b = String(boot);
+    const bdt = new Date(`${b.slice(0,4)}-${b.slice(4,6)}-${b.slice(6,8)}T${b.slice(8,10)}:${b.slice(10,12)}:${b.slice(12,14)}`);
+    const secs = Math.floor((Date.now() - bdt.getTime()) / 1000);
+    const d = Math.floor(secs / 86400), h = Math.floor((secs % 86400) / 3600), m = Math.floor((secs % 3600) / 60);
+    return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+  } catch (_) { return null; }
+}
+
+function updateCard(card, entry) {
+  const hasEntry = entry && entry.lastCheck;
+  const online = hasEntry && entry.online;
+  const offline = hasEntry && !entry.online;
+  card.classList.toggle('online', !!online);
+  card.classList.toggle('offline', !!offline);
+
+  const badge = card.querySelector('[data-badge]');
+  if (badge) {
+    if (online)       { badge.textContent = '● AO VIVO'; badge.className = 'mc-badge live'; }
+    else if (offline) { badge.textContent = '○ Offline';  badge.className = 'mc-badge off';  }
+    else              { badge.textContent = '◌ Aguardando'; badge.className = 'mc-badge waiting'; }
+  }
+
+  const userEl = card.querySelector('[data-user]');
+  if (userEl) userEl.textContent = (entry && entry.user) || '—';
+
+  function stat(key, text, color) {
+    const s = card.querySelector(`[data-stat="${key}"]`);
+    if (!s) return;
+    s.textContent = text;
+    s.style.color = color || '';
+  }
+
+  if (!entry) return;
+
+  const ms = entry.latency;
+  stat('ping', ms !== null && ms !== undefined ? `Ping ${ms}ms` : '—',
+    ms == null ? '' : ms < 50 ? 'var(--ok)' : ms < 150 ? 'var(--warn)' : 'var(--danger)');
+
+  const cpu = entry.cpu;
+  stat('cpu', cpu != null ? `CPU ${cpu}%` : 'CPU —',
+    cpu == null ? '' : cpu < 60 ? 'var(--ok)' : cpu < 85 ? 'var(--warn)' : 'var(--danger)');
+
+  const ram = entry.ram;
+  stat('ram', ram != null ? `RAM ${ram}%` : 'RAM —',
+    ram == null ? '' : ram < 70 ? 'var(--ok)' : ram < 90 ? 'var(--warn)' : 'var(--danger)');
+
+  const up = _uptimeStr(entry.boot);
+  stat('uptime', up ? `Uptime ${up}` : '—', up ? 'var(--ok)' : '');
+
+  const df = entry.diskFree;
+  stat('disk', df != null ? `C: ${df}GB` : '—',
+    df == null ? '' : df < 10 ? 'var(--danger)' : df < 25 ? 'var(--warn)' : 'var(--ok)');
+}
+
+/* --------------------- telas ao vivo (VNC viewOnly) --------------------- */
+
+function startLive(device, container, card) {
+  if (!device.host) return;
+  if (!window.RFB) {
+    container.innerHTML = '<div class="mon-live-msg">VNC carregando…</div>';
+    window.addEventListener('novnc-ready', () => startLive(device, container, card), { once: true });
+    return;
+  }
+
+  const RECONNECT_MS = 10000;
+
+  function connect() {
+    if (!container.isConnected) return;
+    container.innerHTML = '<div class="mon-live-msg">conectando…</div>';
+
+    window.api.vnc.open(device.host, device.vncPorta).then(({ url }) => {
+      if (!container.isConnected) return;
+      container.innerHTML = '';
+      const screen = el('div', { class: 'mon-live-screen' });
+      container.appendChild(screen);
+      screen.style.width  = (container.offsetWidth  || 280) + 'px';
+      screen.style.height = (container.offsetHeight || 180) + 'px';
+
+      const rfb = new window.RFB(screen, url, { credentials: { password: device.vncSenha || '' } });
+      rfb.viewOnly = true;
+      rfb.scaleViewport = true;
+      rfb.background = '#000';
+
+      rfb.addEventListener('connect', () => {
+        Mon.live.set(device.id, rfb);
+        // Captura resolução do canvas para a stats bar
+        setTimeout(() => {
+          const cv = screen.querySelector('canvas');
+          if (cv && cv.width > 0 && card && card.isConnected) {
+            const r = card.querySelector('[data-stat="res"]');
+            if (r) { r.textContent = `${cv.width}x${cv.height}`; r.style.color = 'var(--text-dim)'; }
+          }
+        }, 1200);
+      });
+      rfb.addEventListener('disconnect', () => {
+        if (Mon.live.get(device.id) === rfb) Mon.live.delete(device.id);
+        if (container.isConnected) {
+          container.innerHTML = '<div class="mon-live-msg">reconectando…</div>';
+          setTimeout(connect, RECONNECT_MS);
+        }
+      });
+      rfb.addEventListener('securityfailure', () => {
+        if (container.isConnected) container.innerHTML = '<div class="mon-live-msg err">senha VNC?</div>';
+      });
+    }).catch(() => {
+      if (container.isConnected) {
+        container.innerHTML = '<div class="mon-live-msg">reconectando…</div>';
+        setTimeout(connect, RECONNECT_MS);
+      }
+    });
+  }
+
+  setTimeout(connect, 1500);
+}
+
+function stopAllLive() {
+  Mon.live.forEach((rfb) => { try { rfb.disconnect(); } catch (_) {} });
+  Mon.live.clear();
+}
+
+/* --------------------- menu de contexto + ações --------------------- */
+
+function closeCtxMenu() {
+  const m = document.querySelector('.ctx-menu');
+  if (m) m.remove();
+}
+
+function showCardMenu(x, y, device, card) {
+  closeCtxMenu();
+  const entry = Mon.state[device.id];
+  const menu = el('div', { class: 'ctx-menu' });
+  const item = (label, svg, handler, danger) => {
+    const b = el('button', { class: danger ? 'danger' : '' },
+      svg ? `<svg viewBox="0 0 24 24">${svg}</svg>${label}` : label);
+    b.onclick = () => { closeCtxMenu(); handler(); };
+    return b;
+  };
+  const sep = () => el('div', { class: 'ctx-sep' });
+
+  menu.appendChild(item('Detalhes',
+    '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>',
+    () => openDetailsDialog(device, entry)));
+  menu.appendChild(item('Editar',
+    '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
+    () => openItemForm('maquina', device)));
+  menu.appendChild(sep());
+  menu.appendChild(item('Ver tela completa',
+    '<path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/>',
+    () => openVncViewer(device)));
+  menu.appendChild(item('Ctrl+Alt+Del',
+    '<path d="M17 1H7c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-2-2-2zM12 20c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zM17 17H7V4h10v13z"/>',
+    () => { const rfb = Mon.live.get(device.id); if (rfb) rfb.sendCtrlAltDel(); else alert('VNC não conectado.'); }));
+  menu.appendChild(sep());
+  menu.appendChild(item('Enviar mensagem',
+    '<path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/>',
+    () => promptMessage(device)));
+  if (device.setor) {
+    menu.appendChild(item(`Mensagem para todo o setor`,
+      '<path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>',
+      () => promptSectorMessage(device.setor)));
+  }
+  menu.appendChild(sep());
+  menu.appendChild(item('Reiniciar',
+    '<path d="M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
+    () => runAction(device, 'restart', 'Reiniciar'), true));
+  menu.appendChild(item('Desligar',
+    '<path d="M13 3h-2v10h2V3zm4.83 2.17l-1.42 1.42A6.92 6.92 0 0119 12a7 7 0 11-7-7v2a5 5 0 105 5 4.96 4.96 0 00-2.17-4.41z"/>',
+    () => runAction(device, 'shutdown', 'Desligar'), true));
+  menu.appendChild(item('Cancelar desligamento',
+    '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11H7v-2h10v2z"/>',
+    () => runAction(device, 'abort', 'Cancelar desligamento de')));
+
+  menu.style.left = '0px'; menu.style.top = '0px';
+  document.body.appendChild(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+  setTimeout(() => document.addEventListener('click', closeCtxMenu, { once: true }), 0);
+}
+
+function openDetailsDialog(device, entry) {
+  const isOnline = entry && entry.online;
+  const status = isOnline ? '● AO VIVO' : (entry && entry.lastCheck ? '○ Offline' : '◌ Aguardando');
+  const up = _uptimeStr(entry && entry.boot);
+  const df = entry && entry.diskFree;
+  const dt = entry && entry.diskTotal;
+  const diskStr = df != null ? `${df} GB livres${dt ? ` de ${dt} GB` : ''}` : '—';
+  const cpuRam = (entry && entry.cpu != null) ? `${entry.cpu}% / ${entry.ram}%` : '— / —';
+
+  const rows = [
+    ['Status',         status],
+    ['Setor',          device.setor || '—'],
+    ['Host : Porta',   `${device.host}:${device.vncPorta || '5900'}`],
+    ['Usuário logado', (entry && entry.user) || '—'],
+    ['Windows',        (entry && entry.osname) || '—'],
+    ['Versão',         (entry && entry.osver) || '—'],
+    ['Fabricante',     (entry && entry.vendor) || '—'],
+    ['Modelo',         (entry && entry.model) || '—'],
+    ['Nº de série',    (entry && entry.serial) || '—'],
+    ['IP',             (entry && entry.ip) || device.host || '—'],
+    ['MAC',            (entry && entry.mac) || '—'],
+    ['Disco C:',       diskStr],
+    ['CPU / RAM',      cpuRam],
+    ['Ligada há',      up || '—'],
+    ['Verificado',     entry && entry.lastCheck ? fmtTime(entry.lastCheck) : '—'],
+  ];
+
+  const back = el('div', { class: 'modal-backdrop' });
+  const modal = el('div', { class: 'modal' });
+  modal.style.maxWidth = '480px';
+  const head = el('div', { class: 'modal-head' });
+  head.appendChild(el('h3', {}, esc(device.nome)));
+  const xBtn = el('button', { class: 'x' }, '×');
+  head.appendChild(xBtn);
+  const body = el('div', { class: 'modal-body' });
+  body.style.cssText = 'display:block;padding:16px 22px';
+  const grid = el('div', { class: 'det-grid' });
+  rows.forEach(([k, v]) => {
+    const row = el('div', { class: 'det-row' });
+    row.appendChild(el('span', { class: 'det-key' }, esc(k)));
+    row.appendChild(el('span', { class: 'det-val' }, esc(String(v))));
+    grid.appendChild(row);
+  });
+  body.appendChild(grid);
+  const foot = el('div', { class: 'modal-foot' });
+  const closeBtn = el('button', { class: 'btn btn-primary' }, 'Fechar');
+  foot.appendChild(closeBtn);
+  modal.appendChild(head); modal.appendChild(body); modal.appendChild(foot);
+  back.appendChild(modal);
+  document.body.appendChild(back);
+  const close = () => { back.remove(); document.removeEventListener('keydown', onEsc); };
+  const onEsc = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onEsc);
+  xBtn.onclick = close; closeBtn.onclick = close;
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+}
+
+function promptSectorMessage(setor) {
+  const machines = monMachines().filter((d) => d.setor === setor && d.host);
+  if (!machines.length) { alert(`Nenhuma máquina com host no setor "${setor}".`); return; }
+  openModal({
+    title: `Mensagem para o setor: ${setor}`,
+    fields: [{ name: 'text', label: `Enviar para ${machines.length} máquina(s) do setor`, type: 'textarea', full: true, required: true,
+      placeholder: 'Texto da mensagem…' }],
+    submitLabel: `Enviar para ${machines.length} máquinas`,
+    onSubmit: async (data, close) => {
+      close();
+      let ok = 0;
+      for (const m of machines) {
+        const r = await window.api.action('message', m.host, { text: data.text });
+        if (r && r.ok) ok++;
+      }
+      flashSaved(`Enviado: ${ok}/${machines.length} máquinas — setor ${setor}`);
+      addHistory({ tipo: 'Ação remota', alvo: `Mensagem setor ${setor} (${ok}/${machines.length})` });
+    }
+  });
+}
+
+async function runAction(device, type, label) {
+  if (!device.host) { alert('Esta máquina não tem host configurado.'); return; }
+  if (type !== 'abort') {
+    const ok = await new Promise((res) => confirmDialog(
+      `${label} "${device.nome}" (${device.host})? A ação vale para a máquina remota.`,
+      () => res(true), () => res(false)));
+    if (!ok) return;
+  }
+  const r = await window.api.action(type, device.host, {});
+  if (r && r.ok) {
+    flashSaved(`${label} enviado`);
+    addHistory({ tipo: 'Ação remota', alvo: `${label} ${device.nome}` });
+  } else {
+    alert(`Falha ao ${label.toLowerCase()}: ${(r && r.err) || 'erro desconhecido'}`);
+  }
+}
+
+function promptMessage(device) {
+  if (!device.host) { alert('Esta máquina não tem host configurado.'); return; }
+  openModal({
+    title: `Mensagem para ${device.nome}`,
+    fields: [{ name: 'text', label: 'Texto da mensagem', type: 'textarea', full: true, required: true }],
+    submitLabel: 'Enviar',
+    onSubmit: async (data, close) => {
+      close();
+      const r = await window.api.action('message', device.host, { text: data.text });
+      if (r && r.ok) {
+        flashSaved('Mensagem enviada');
+        addHistory({ tipo: 'Ação remota', alvo: `Mensagem p/ ${device.nome}` });
+      } else {
+        alert(`Falha ao enviar: ${(r && r.err) || 'erro'}`);
+      }
+    }
+  });
+}
+
+/* --------------------- visualizador VNC (noVNC) --------------------- */
+
+function openVncViewer(device) {
+  if (!device.host) { alert('Esta máquina não tem host configurado.'); return; }
+  if (!window.RFB) { alert('Componente VNC ainda carregando, tente em 1 segundo.'); return; }
+
+  const back = el('div', { class: 'modal-backdrop' });
+  const modal = el('div', { class: 'modal vnc-modal' });
+
+  const status = el('span', { class: 'vnc-status' }, 'conectando…');
+  const cadBtn = el('button', { class: 'btn' }, 'Ctrl+Alt+Del');
+  const closeBtn = el('button', { class: 'btn' }, 'Fechar');
+
+  const head = el('div', { class: 'vnc-head' });
+  head.appendChild(el('span', { class: 'vnc-title' }, esc(device.nome)));
+  head.appendChild(status);
+  const tools = el('div', { class: 'vnc-tools' });
+  tools.appendChild(cadBtn);
+  tools.appendChild(closeBtn);
+  head.appendChild(tools);
+
+  const porta = device.vncPorta || '5900';
+  const screen = el('div', { class: 'vnc-screen' });
+  const canvasHost = el('div', { class: 'vnc-canvas' });  // noVNC desenha aqui dentro
+  const overlay = el('div', { class: 'vnc-overlay' });
+  screen.appendChild(canvasHost);
+  screen.appendChild(overlay);
+
+  modal.appendChild(head);
+  modal.appendChild(screen);
+  back.appendChild(modal);
+  document.body.appendChild(back);
+
+  const setStatus = (t) => { status.textContent = t; };
+  const setOverlay = (html) => {
+    if (html === null) { overlay.style.display = 'none'; return; }
+    overlay.style.display = 'grid';
+    overlay.innerHTML = html;
+  };
+  setOverlay(`<div><div class="vnc-spin">⟳</div><div class="vnc-omsg">Conectando a ${esc(device.host)}:${esc(porta)}…</div></div>`);
+
+  let rfb = null, connected = false, timer = null;
+  const cleanup = () => {
+    if (timer) clearTimeout(timer);
+    try { if (rfb) rfb.disconnect(); } catch (_) {}
+    rfb = null;
+    back.remove();
+    document.removeEventListener('keydown', onEsc);
+  };
+  const onEsc = (e) => { if (e.key === 'Escape') cleanup(); };
+  document.addEventListener('keydown', onEsc);
+  closeBtn.onclick = cleanup;
+  // (no modo VNC NÃO fechamos ao clicar no fundo — evita encerrar a sessão sem querer)
+
+  window.api.vnc.open(device.host, device.vncPorta).then(({ url }) => {
+    rfb = new window.RFB(canvasHost, url, {
+      credentials: { password: device.vncSenha || '' }
+    });
+    rfb.scaleViewport = true;
+    rfb.background = '#000';
+
+    rfb.addEventListener('connect', () => {
+      connected = true;
+      setStatus('conectado · controle ativo');
+      setOverlay(null);
+    });
+    rfb.addEventListener('disconnect', (e) => {
+      const clean = e.detail && e.detail.clean;
+      setStatus(clean ? 'desconectado' : 'conexão perdida');
+      if (!connected) {
+        setOverlay(`<div class="vnc-omsg vnc-err">Não foi possível mostrar a tela de <b>${esc(device.host)}:${esc(porta)}</b>.<br><br>A máquina pode estar online (monitoramento ok), mas <b>sem servidor VNC</b> rodando ou com a <b>porta ${esc(porta)} bloqueada</b>.</div>`);
+      } else {
+        setOverlay(`<div class="vnc-omsg">Conexão encerrada.</div>`);
+      }
+    });
+    rfb.addEventListener('credentialsrequired', () => {
+      openModal({
+        title: 'Senha do VNC',
+        fields: [{ name: 'pw', label: `Senha de ${device.nome}`, type: 'password', full: true, required: true }],
+        submitLabel: 'Conectar',
+        onSubmit: (d, close) => { close(); rfb.sendCredentials({ password: d.pw }); }
+      });
+    });
+    rfb.addEventListener('securityfailure', () => {
+      setStatus('falha de autenticação');
+      setOverlay('<div class="vnc-omsg vnc-err">Falha de autenticação — a senha do VNC parece incorreta.</div>');
+    });
+
+    cadBtn.onclick = () => { if (rfb) rfb.sendCtrlAltDel(); };
+
+    // sem resposta em 15s
+    timer = setTimeout(() => {
+      if (!connected) {
+        setStatus('sem resposta');
+        setOverlay(`<div class="vnc-omsg vnc-err">Sem resposta de <b>${esc(device.host)}:${esc(porta)}</b> após 15s.<br><br>A porta VNC (${esc(porta)}) parece fechada ou não há servidor VNC nessa máquina.</div>`);
+      }
+    }, 15000);
+  }).catch((err) => {
+    setStatus('erro');
+    setOverlay(`<div class="vnc-omsg vnc-err">Erro ao abrir a ponte VNC: ${esc(err.message)}</div>`);
+  });
+}
+
+function buildGroups(wrap) {
+  stopAllLive();
+  wrap.innerHTML = '';
+  const machines = monMachines();
+  if (!machines.length) {
+    wrap.appendChild(el('div', { class: 'empty' }, `
+      <svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg>
+      <p>Nenhuma máquina cadastrada. Adicione em <strong>Inventário</strong>.</p>`));
+    return;
+  }
+  const groups = monGroups();
+  if (!groups.length) {
+    wrap.appendChild(el('div', { class: 'empty' }, '<p>Nenhuma máquina encontrada para a busca.</p>'));
+  }
+  groups.forEach(([setor, list]) => {
+    const open = Mon.openGroup === setor;
+    const section = el('div', { class: 'mon-group' });
+    const head = el('div', { class: 'mon-group-head' + (open ? ' open' : '') });
+    head.innerHTML = `<span class="g-chev">${open ? '▼' : '▶'}</span>
+      <span class="g-name">${esc(setor)}</span>
+      <span class="g-meta" data-gsetor="${esc(setor)}">${list.length} máquina(s)</span>`;
+    head.onclick = () => { Mon.openGroup = open ? null : setor; buildGroups(wrap); updateAllCards(); };
+    section.appendChild(head);
+    if (open) {
+      const grid = el('div', { class: 'mon-grid' });
+      list.forEach((d) => grid.appendChild(buildMonCard(d)));
+      section.appendChild(grid);
+    }
+    wrap.appendChild(section);
+  });
+
+  const noHost = machines.filter((d) => !d.host);
+  if (noHost.length) {
+    const section = el('div', { class: 'mon-no-host' });
+    section.appendChild(el('h3', {}, `Sem host configurado (${noHost.length})`));
+    const listEl = el('div', { class: 'mon-no-host-list' });
+    noHost.forEach((d) => listEl.appendChild(el('div', { class: 'mon-no-host-item' },
+      `<strong>${esc(d.nome)}</strong>${d.setor ? esc(d.setor) : 'sem setor'}`)));
+    section.appendChild(listEl);
+    wrap.appendChild(section);
+  }
+  updateGroupSummaries();
+}
+
+// Atualiza telemetria/status sem recriar o DOM (preserva telas ao vivo).
+function updateAllCards() {
+  document.querySelectorAll('#monGroups .mon-card').forEach((card) => updateCard(card, Mon.state[card.dataset.id]));
+  updateGroupSummaries();
+}
+
+function updateGroupSummaries() {
+  const map = Object.fromEntries(monGroups());
+  document.querySelectorAll('#monGroups [data-gsetor]').forEach((elx) => {
+    const list = map[elx.getAttribute('data-gsetor')] || [];
+    let on = 0, off = 0;
+    list.forEach((d) => { const e = Mon.state[d.id]; if (e && e.online) on++; else if (e && e.lastCheck) off++; });
+    elx.textContent = `${list.length} máquina(s) · ${on} online · ${off} offline`;
+  });
+}
+
+function updateMonInfo(infoEl) {
+  const entries = Object.values(Mon.state);
+  if (!entries.length) { infoEl.textContent = 'Aguardando primeira verificação…'; return; }
+  const online  = entries.filter((e) => e.online).length;
+  const offline = entries.filter((e) => e.lastCheck && !e.online).length;
+  infoEl.textContent = `${online} online · ${offline} offline · clique num setor para ver as telas ao vivo`;
+}
+
+const MON_REFRESH_SVG = '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>';
+
+function renderMonitoramento(root) {
+  const interval = (State.settings.pingIntervalSec || 30) * 1000;
+
+  const toolbar = el('div', { class: 'mon-toolbar' });
+  const infoEl = el('span', { class: 'mon-info' }, 'Aguardando primeira verificação…');
+  const search = el('div', { class: 'search' },
+    '<svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 10-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1114 9.5 4.5 4.5 0 019.5 14z"/></svg>');
+  const searchInput = el('input', { type: 'text', placeholder: 'Buscar máquina ou setor…' });
+  searchInput.value = Mon.search;
+  const groupsWrap = el('div', { id: 'monGroups' });
+  let searchTimer = null;
+  searchInput.oninput = () => {
+    Mon.search = searchInput.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { buildGroups(groupsWrap); updateAllCards(); }, 300);
+  };
+  search.appendChild(searchInput);
+  const countdownEl = el('span', { class: 'mon-countdown' });
+  const refreshBtn = el('button', { class: 'btn btn-primary' }, MON_REFRESH_SVG + ' Verificar agora');
+
+  toolbar.appendChild(infoEl);
+  toolbar.appendChild(search);
+  toolbar.appendChild(countdownEl);
+  toolbar.appendChild(refreshBtn);
+  root.appendChild(toolbar);
+  root.appendChild(groupsWrap);
+
+  buildGroups(groupsWrap);
+
+  window.api.monitor.getSnapshot().then((state) => { Mon.state = state; updateAllCards(); updateMonInfo(infoEl); });
+  Mon._listener = window.api.monitor.onUpdate((state) => {
+    Mon.state = state; Mon._nextTick = Date.now() + interval;
+    updateAllCards(); updateMonInfo(infoEl);
+  });
+
+  Mon._nextTick = null;
+  Mon._timer = setInterval(() => {
+    if (!Mon._nextTick) { countdownEl.textContent = ''; return; }
+    const secs = Math.max(0, Math.round((Mon._nextTick - Date.now()) / 1000));
+    countdownEl.textContent = secs > 0 ? `próxima em ${secs}s` : 'verificando…';
+  }, 1000);
+
+  refreshBtn.onclick = async () => {
+    refreshBtn.disabled = true; refreshBtn.textContent = 'Verificando…';
+    const state = await window.api.monitor.refresh();
+    Mon.state = state; Mon._nextTick = Date.now() + interval;
+    updateAllCards(); updateMonInfo(infoEl);
+    refreshBtn.disabled = false; refreshBtn.innerHTML = MON_REFRESH_SVG + ' Verificar agora';
+  };
+
+  State.onLeave = () => {
+    stopAllLive();
+    if (Mon._listener) window.api.monitor.offUpdate(Mon._listener);
+    if (Mon._timer) clearInterval(Mon._timer);
+    Mon._listener = null;
+    Mon._timer = null;
+  };
+}
+
+/* ========================= Relatórios (Fase 5) ========================= */
+
+const Rel = { seg: 'inventario' };
+
+function renderRelatorios(root) {
+  const seg = el('div', { class: 'segment rel-print-hidden' });
+  [['inventario', 'Inventário'], ['chamados', 'Chamados'], ['consumo', 'Consumo de toner'], ['etiquetas', 'Etiquetas']].forEach(([key, lbl]) => {
+    const b = el('button', { class: Rel.seg === key ? 'active' : '' }, lbl);
+    b.onclick = () => { Rel.seg = key; navigate('relatorios'); };
+    seg.appendChild(b);
+  });
+  root.appendChild(seg);
+
+  if (Rel.seg === 'inventario') renderRelInventario(root);
+  else if (Rel.seg === 'chamados') renderRelChamados(root);
+  else if (Rel.seg === 'consumo') renderRelConsumo(root);
+  else renderRelEtiquetas(root);
+}
+
+/* ─── aba Chamados (toner / manutenção) ─────────────────── */
+
+function renderRelChamados(root) {
+  const cs = chamadoStats();
+  const chamados = (State.db.history || []).filter((h) => h.tipo === 'Chamado')
+    .slice().sort((a, b) => (b.ts || '').localeCompare(a.ts || ''));
+
+  const sp = el('div', { class: 'panel' });
+  sp.appendChild(el('h2', {}, 'Resumo de chamados'));
+  const sum = el('div', { class: 'rel-summary' });
+  [
+    [cs.mesToner, 'Trocas de toner (mês)'],
+    [cs.mesReparo, 'Manutenções (mês)'],
+    [cs.totToner, 'Toner (período todo)'],
+    [cs.totReparo, 'Manutenção (período todo)']
+  ].forEach(([v, l]) => sum.appendChild(el('div', { class: 'rel-stat' },
+    `<span class="rel-stat-val">${v}</span><span class="rel-stat-lbl">${l}</span>`)));
+  sp.appendChild(sum);
+  root.appendChild(sp);
+
+  const toolbar = el('div', { class: 'toolbar' });
+  const expBtn = el('button', { class: 'btn btn-primary' },
+    '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Exportar Excel (mês + total)');
+  expBtn.onclick = async () => {
+    expBtn.disabled = true;
+    const r = await window.api.report.chamados();
+    expBtn.disabled = false;
+    if (r.ok) flashSaved('Exportado: ' + r.path.split('\\').pop());
+  };
+  toolbar.appendChild(expBtn);
+  root.appendChild(toolbar);
+
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(el('h2', {}, `Histórico de chamados (${chamados.length})`));
+  if (!chamados.length) {
+    panel.appendChild(el('p', { class: 'muted' }, 'Nenhum chamado registrado ainda. Eles aparecem aqui quando você envia um pedido de toner ou manutenção pelo WhatsApp.'));
+    root.appendChild(panel);
+    return;
+  }
+  const tbl = el('table', { class: 'tbl' });
+  tbl.innerHTML = '<thead><tr><th>Data</th><th>Tipo</th><th>Impressora</th><th>Setor</th></tr></thead>';
+  const tb = el('tbody');
+  chamados.forEach((h) => {
+    const d = h.ts ? new Date(h.ts) : null;
+    const data = d ? d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+    const tipo = h.kind === 'toner'
+      ? '<span class="badge warn">Troca de toner</span>'
+      : h.kind === 'reparo' ? '<span class="badge ok">Manutenção</span>' : esc(h.titulo || 'Chamado');
+    tb.innerHTML += `<tr><td>${esc(data)}</td><td>${tipo}</td><td><strong>${esc(h.alvo || '—')}</strong></td><td>${esc(h.setor) || '—'}</td></tr>`;
+  });
+  tbl.appendChild(tb);
+  panel.appendChild(tbl);
+  root.appendChild(panel);
+}
+
+/* ─── aba Inventário ─────────────────────────────────────── */
+
+function renderRelInventario(root) {
+  const { devices = [], toners = [] } = State.db;
+  const maq = devices.filter((d) => d.tipo === 'maquina');
+  const imp = devices.filter((d) => d.tipo === 'impressora');
+
+  const summary = el('div', { class: 'rel-summary rel-print-hidden' });
+  [
+    [maq.length,  'Máquinas'],
+    [imp.length,  'Impressoras'],
+    [toners.filter((t) => t.status !== 'Descartado').length, 'Toners ativos'],
+    [toners.filter((t) => t.status === 'Descartado').length, 'Toners descartados']
+  ].forEach(([v, l]) => {
+    summary.appendChild(el('div', { class: 'rel-stat' }, `<span class="rel-stat-val">${v}</span><span class="rel-stat-lbl">${l}</span>`));
+  });
+  root.appendChild(summary);
+
+  const toolbar = el('div', { class: 'toolbar rel-print-hidden' });
+  const expBtn = el('button', { class: 'btn btn-primary' },
+    '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Exportar Excel');
+  expBtn.onclick = async () => {
+    expBtn.disabled = true;
+    const r = await window.api.report.inventario();
+    expBtn.disabled = false;
+    if (r.ok) flashSaved('Exportado: ' + r.path.split('\\').pop());
+  };
+  toolbar.appendChild(expBtn);
+  root.appendChild(toolbar);
+
+  if (!devices.length) {
+    root.appendChild(el('div', { class: 'panel' }, '<p class="muted">Nenhum dispositivo cadastrado.</p>'));
+    return;
+  }
+
+  if (maq.length) {
+    const p = el('div', { class: 'panel' });
+    p.appendChild(el('h2', {}, `Máquinas (${maq.length})`));
+    const t = el('table', { class: 'tbl' });
+    t.innerHTML = `<thead><tr><th>Nome</th><th>Setor</th><th>Host</th><th>Usuário</th><th>Patrimônio</th></tr></thead>`;
+    const b = el('tbody');
+    maq.forEach((d) => { b.innerHTML += `<tr><td><strong>${esc(d.nome)}</strong></td><td>${esc(d.setor)||'—'}</td><td>${esc(d.host)||'—'}</td><td>${esc(d.usuario)||'—'}</td><td>${esc(d.patrimonio)||'—'}</td></tr>`; });
+    t.appendChild(b); p.appendChild(t); root.appendChild(p);
+  }
+
+  if (imp.length) {
+    const p = el('div', { class: 'panel' });
+    p.appendChild(el('h2', {}, `Impressoras (${imp.length})`));
+    const t = el('table', { class: 'tbl' });
+    t.innerHTML = `<thead><tr><th>Nome</th><th>Setor</th><th>Modelo</th><th>IP</th><th>Toner</th></tr></thead>`;
+    const b = el('tbody');
+    imp.forEach((d) => { b.innerHTML += `<tr><td><strong>${esc(d.nome)}</strong></td><td>${esc(d.setor)||'—'}</td><td>${esc(d.modelo)||'—'}</td><td>${esc(d.ip)||'—'}</td><td>${esc(d.tonerModelo)||'—'}</td></tr>`; });
+    t.appendChild(b); p.appendChild(t); root.appendChild(p);
+  }
+}
+
+/* ─── aba Consumo ────────────────────────────────────────── */
+
+function renderRelConsumo(root) {
+  const { toners = [] } = State.db;
+  const counts = [
+    [toners.filter((t) => t.status === 'Em estoque').length, 'Em estoque'],
+    [toners.filter((t) => t.status === 'Em uso').length,     'Em uso'],
+    [toners.filter((t) => t.status === 'Descartado').length, 'Descartados']
+  ];
+
+  const sp = el('div', { class: 'panel' });
+  sp.appendChild(el('h2', {}, 'Status atual dos toners'));
+  const sum = el('div', { class: 'rel-summary' });
+  counts.forEach(([v, l]) => sum.appendChild(el('div', { class: 'rel-stat' }, `<span class="rel-stat-val">${v}</span><span class="rel-stat-lbl">${l}</span>`)));
+  sp.appendChild(sum);
+  root.appendChild(sp);
+
+  const data = _monthlyToners(6);
+  const hasData = data.some((d) => d.entradas + d.saidas > 0);
+
+  const cp = el('div', { class: 'panel' });
+  cp.appendChild(el('h2', {}, 'Movimentação de toners — últimos 6 meses'));
+
+  if (hasData) {
+    const wrap = el('div', { class: 'chart-wrap' });
+    wrap.innerHTML = _tonerChartSvg(data);
+    cp.appendChild(wrap);
+    const legend = el('div', { class: 'chart-legend' });
+    legend.innerHTML = '<span><span class="chart-dot ok"></span>Entradas</span><span><span class="chart-dot danger"></span>Saídas</span>';
+    cp.appendChild(legend);
+  } else {
+    cp.appendChild(el('div', { class: 'placeholder-note' }, '<p>Ainda sem histórico. O gráfico aparece conforme você cadastra e remove toners.</p>'));
+  }
+  root.appendChild(cp);
+}
+
+function _monthlyToners(months) {
+  const now = new Date();
+  const buckets = Array.from({ length: months }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - (months - 1 - i), 1);
+    return {
+      key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
+      label: d.toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' }).replace(' de ', '/'),
+      entradas: 0, saidas: 0
+    };
+  });
+  (State.db.history || []).forEach((h) => {
+    if (!String(h.alvo || '').startsWith('Toner')) return;
+    const b = buckets.find((x) => x.key === (h.ts || '').slice(0, 7));
+    if (!b) return;
+    if (h.tipo === 'Cadastro') b.entradas++;
+    if (h.tipo === 'Remoção')  b.saidas++;
+  });
+  return buckets;
+}
+
+function _tonerChartSvg(data) {
+  const W = 560, H = 160, PL = 34, PB = 24;
+  const maxV = Math.max(1, ...data.flatMap((d) => [d.entradas, d.saidas]));
+  const areaH = H - PB - 10;
+  const slotW = (W - PL - 8) / data.length;
+  const bw = Math.max(7, Math.floor(slotW * 0.28));
+
+  let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block">`;
+  [0.5, 1].forEach((f) => {
+    const v = Math.round(maxV * f), y = 10 + areaH - Math.round((v / maxV) * areaH);
+    s += `<line x1="${PL}" y1="${y}" x2="${W-4}" y2="${y}" stroke="var(--border)" stroke-width="0.5" stroke-dasharray="4,3"/>`;
+    s += `<text x="${PL-3}" y="${y+3}" text-anchor="end" fill="var(--text-dim)" font-size="9">${v}</text>`;
+  });
+  s += `<line x1="${PL}" y1="8" x2="${PL}" y2="${10+areaH}" stroke="var(--border)"/>`;
+  s += `<line x1="${PL}" y1="${10+areaH}" x2="${W-4}" y2="${10+areaH}" stroke="var(--border)"/>`;
+
+  data.forEach((d, i) => {
+    const cx = PL + slotW * i + slotW / 2;
+    const x1 = cx - bw - 2, x2 = cx + 2, base = 10 + areaH;
+    const h1 = d.entradas ? Math.max(3, Math.round((d.entradas / maxV) * areaH)) : 0;
+    const h2 = d.saidas   ? Math.max(3, Math.round((d.saidas   / maxV) * areaH)) : 0;
+    if (h1) s += `<rect x="${x1}" y="${base-h1}" width="${bw}" height="${h1}" fill="var(--ok)" rx="2" opacity=".85"/>`;
+    if (d.entradas) s += `<text x="${x1+bw/2}" y="${base-h1-3}" text-anchor="middle" fill="var(--text)" font-size="9">${d.entradas}</text>`;
+    if (h2) s += `<rect x="${x2}" y="${base-h2}" width="${bw}" height="${h2}" fill="var(--danger)" rx="2" opacity=".85"/>`;
+    if (d.saidas) s += `<text x="${x2+bw/2}" y="${base-h2-3}" text-anchor="middle" fill="var(--text)" font-size="9">${d.saidas}</text>`;
+    s += `<text x="${cx}" y="${base+14}" text-anchor="middle" fill="var(--text-dim)" font-size="9">${d.label}</text>`;
+  });
+  return s + '</svg>';
+}
+
+/* ─── aba Etiquetas ─────────────────────────────────────── */
+
+function renderRelEtiquetas(root) {
+  const machines = State.db.devices.filter((d) => d.tipo === 'maquina');
+
+  if (!machines.length) {
+    root.appendChild(el('div', { class: 'panel' }, '<p class="muted">Nenhuma máquina cadastrada.</p>'));
+    return;
+  }
+
+  const printSvg = '<svg viewBox="0 0 24 24"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>';
+  const toolbar = el('div', { class: 'toolbar rel-print-hidden' });
+  const printBtn = el('button', { class: 'btn btn-primary', disabled: 'true' }, 'Gerando QR Codes…');
+  printBtn.onclick = () => {
+    document.body.classList.add('print-mode');
+    window.print();
+    window.addEventListener('afterprint', () => document.body.classList.remove('print-mode'), { once: true });
+  };
+  toolbar.appendChild(printBtn);
+  root.appendChild(toolbar);
+
+  const grid = el('div', { class: 'rel-label-grid' });
+  root.appendChild(grid);
+
+  const qrJobs = machines.map((d) => {
+    const card = el('div', { class: 'rel-label-card' });
+    card.innerHTML = `
+      <div class="rel-label-name">${esc(d.nome)}</div>
+      <div class="rel-label-info">
+        ${d.setor      ? `<div><b>Setor:</b> ${esc(d.setor)}</div>` : ''}
+        ${d.host       ? `<div><b>Host:</b> ${esc(d.host)}</div>` : ''}
+        ${d.patrimonio ? `<div><b>Patrimônio:</b> ${esc(d.patrimonio)}</div>` : ''}
+        ${d.usuario    ? `<div><b>Usuário:</b> ${esc(d.usuario)}</div>` : ''}
+      </div>
+      <div class="rel-label-qr" id="qlabel-${d.id}"><span class="rel-qr-spin">⟳</span></div>
+    `;
+    grid.appendChild(card);
+
+    const qrText = [d.nome, d.setor && 'Setor: '+d.setor, d.host && 'Host: '+d.host, d.patrimonio && 'Pat: '+d.patrimonio]
+      .filter(Boolean).join('\n');
+    return window.api.qr.generate(qrText).then((url) => {
+      const qe = document.getElementById('qlabel-' + d.id);
+      if (qe) qe.innerHTML = `<img src="${url}" width="96" height="96" alt="QR">`;
+    }).catch(() => {});
+  });
+
+  // só libera a impressão quando todos os QRs estiverem prontos
+  Promise.all(qrJobs).then(() => {
+    printBtn.disabled = false;
+    printBtn.innerHTML = printSvg + ' Imprimir etiquetas';
+  });
+}
+
+/* ----------------------------- Configurações ----------------------------- */
+
+function renderConfig(root) {
+  const s = State.settings;
+
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(el('h2', {}, 'Aparência'));
+  const row = el('div', { class: 'row' });
+  const themeField = el('label', { class: 'field' }, '<span>Tema</span>');
+  const sel = el('select');
+  [['escuro','Escuro'],['claro','Claro']].forEach(([v, t]) => {
+    const o = el('option', { value: v }, t);
+    if ((s.theme || 'escuro') === v) o.selected = true;
+    sel.appendChild(o);
+  });
+  sel.addEventListener('change', async () => {
+    applyTheme(sel.value);
+    State.settings = await window.api.setSettings({ theme: sel.value });
+    flashSaved('Tema salvo');
+  });
+  themeField.appendChild(sel);
+  row.appendChild(themeField);
+  panel.appendChild(row);
+  root.appendChild(panel);
+
+  // helper de campo de texto que salva ao sair do campo
+  const mkField = (label, key, ph) => {
+    const f = el('label', { class: 'field' }, `<span>${esc(label)}</span>`);
+    const inp = el('input', { type: 'text' });
+    inp.value = s[key] || '';
+    if (ph) inp.placeholder = ph;
+    inp.onchange = async () => {
+      State.settings = await window.api.setSettings({ [key]: inp.value.trim() });
+      flashSaved('Salvo');
+    };
+    f.appendChild(inp);
+    return f;
+  };
+
+  // Fornecedor de toner / manutenção (WhatsApp)
+  const fp = el('div', { class: 'panel' });
+  fp.appendChild(el('h2', {}, 'Fornecedor de toner / manutenção'));
+  fp.appendChild(el('p', { class: 'muted' }, 'Usado nos botões "Pedir toner / reparo" das impressoras e na aba WhatsApp.'));
+  const frow = el('div', { class: 'row' });
+  frow.appendChild(mkField('Nome do fornecedor', 'fornecedorNome', 'Ex.: FG Copiadora'));
+  frow.appendChild(mkField('WhatsApp (com DDD)', 'fornecedorWhats', 'Ex.: 67 99999-9999'));
+  fp.appendChild(frow);
+  root.appendChild(fp);
+
+  // Rede (SNMP das impressoras)
+  const np = el('div', { class: 'panel' });
+  np.appendChild(el('h2', {}, 'Rede'));
+  const nrow = el('div', { class: 'row' });
+  nrow.appendChild(mkField('Comunidade SNMP das impressoras', 'snmpCommunity', 'public'));
+  np.appendChild(nrow);
+  root.appendChild(np);
+
+  const bk = el('div', { class: 'panel' });
+  bk.appendChild(el('h2', {}, 'Dados & Backup'));
+  bk.appendChild(el('p', { class: 'muted' },
+    'Os dados ficam num arquivo JSON local. Exporte regularmente para ter cópia de segurança.'));
+  const actions = el('div', { class: 'row' });
+
+  const expBtn = el('button', { class: 'btn btn-primary' },
+    '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Exportar dados');
+  expBtn.addEventListener('click', async () => {
+    const r = await window.api.exportDb();
+    if (r.ok) flashSaved('Exportado');
+  });
+
+  const impBtn = el('button', { class: 'btn' },
+    '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" transform="rotate(180 12 11)"/></svg> Importar dados');
+  impBtn.addEventListener('click', async () => {
+    const r = await window.api.importDb();
+    if (r.ok) {
+      State.db = r.db;
+      State.settings = await window.api.getSettings();
+      applyTheme(State.settings.theme);
+      flashSaved('Importado');
+      navigate('dashboard');
+    }
+  });
+
+  actions.appendChild(expBtn);
+  actions.appendChild(impBtn);
+  bk.appendChild(actions);
+  root.appendChild(bk);
+}
+
+/* ----------------------------- go ----------------------------- */
+
+window.addEventListener('DOMContentLoaded', boot);
