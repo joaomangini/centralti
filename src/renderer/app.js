@@ -48,16 +48,28 @@ function uid() {
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// Grava uma coleção e avisa o utilizador se falhar (em vez de perder em silêncio).
+async function saveCol(name) {
+  try { await window.api.setCollection(name, State.db[name]); return true; }
+  catch (e) {
+    alert('⚠ Não foi possível gravar os dados (' + ((e && e.message) || 'erro') + ').\n\n' +
+      'Verifique o antivírus/permissões da pasta. As alterações podem NÃO ter sido guardadas.');
+    return false;
+  }
+}
+
 async function persist(name, opts = {}) {
-  await window.api.setCollection(name, State.db[name]);
+  const ok = await saveCol(name);
+  if (!ok) return false;
   if (opts.history) addHistory(opts.history);
   flashSaved(opts.msg);
+  return true;
 }
 
 function addHistory(entry) {
   State.db.history.unshift({ id: uid(), ts: new Date().toISOString(), ...entry });
   if (State.db.history.length > 1000) State.db.history.length = 1000;
-  window.api.setCollection('history', State.db.history);
+  saveCol('history');
 }
 
 /* ----------------------------- Modal ----------------------------- */
@@ -636,17 +648,32 @@ async function confirmAndSend(text, titulo, meta = {}) {
     let tonerDescontado = null;
     if (meta.kind === 'toner' && meta.device && meta.device.tonerModelo) {
       const modelo = meta.device.tonerModelo.trim().toLowerCase();
-      const idx = State.db.toners.findIndex((t) =>
-        t.status === 'Em estoque' &&
-        `${t.marca || ''} ${t.modelo || ''}`.trim().toLowerCase().includes(modelo)
-      );
+      // 1) O toner que estava "Em uso" nesta impressora foi gasto na troca →
+      //    passa a "Descartado" (sai do "Em uso", mas fica registado p/ consumo).
+      let descartou = false;
+      State.db.toners.forEach((t) => {
+        if (t.status === 'Em uso' && (t.impressora || '') === meta.device.nome) {
+          t.status = 'Descartado';
+          t.descartadoEm = new Date().toISOString();
+          descartou = true;
+        }
+      });
+      // 2) Tira um novo do estoque (do modelo da impressora) e marca "Em uso".
+      //    Guarda contra modelo vazio/só espaços: includes('') casaria com QUALQUER
+      //    toner (baixa errada). Só procura quando há um modelo real.
+      const idx = modelo
+        ? State.db.toners.findIndex((t) =>
+            t.status === 'Em estoque' &&
+            `${t.marca || ''} ${t.modelo || ''}`.trim().toLowerCase().includes(modelo))
+        : -1;
       if (idx >= 0) {
         State.db.toners[idx].status = 'Em uso';
         State.db.toners[idx].impressora = meta.device.nome;
         State.db.toners[idx].setor = meta.device.setor || '';
         tonerDescontado = `${State.db.toners[idx].marca} ${State.db.toners[idx].modelo}`;
-        await window.api.setCollection('toners', State.db.toners);
       }
+      // Persiste se houve descarte e/ou nova baixa.
+      if (descartou || idx >= 0) await saveCol('toners');
     }
     addHistory({
       tipo: 'Chamado',
@@ -760,6 +787,7 @@ const WA_STATUS_TXT = {
   connected:    '🟢 Conectado',
   connecting:   '🟡 Conectando…',
   qr:           '🟡 Aguardando leitura do QR',
+  pairing:      '🟡 Aguardando código no telefone',
   disconnected: '🔴 Desconectado'
 };
 
@@ -778,6 +806,25 @@ async function renderWhatsapp(root) {
     statusEl.className = 'wa-status ' + st.status;
     body.innerHTML = '';
 
+    // Botão "Ligar com número" (código de 8 dígitos) — alternativa ao QR (iPhone).
+    const openCodeModal = () => openModal({
+      title: 'Ligar com número de telefone',
+      fields: [{ name: 'fone', label: 'Número do WhatsApp a ligar (com DDD)', required: true,
+        placeholder: 'Ex.: 11 99999-9999' }],
+      submitLabel: 'Gerar código',
+      onSubmit: async (data, close) => {
+        close();
+        const r = await window.api.whatsapp.connectWithCode(data.fone);
+        if (r && !r.ok) alert('Não foi possível iniciar: ' + (r.error || 'erro'));
+      }
+    });
+    const codeBtn = () => {
+      const b = el('button', { class: 'btn' }, 'Ligar com número (iPhone)');
+      b.style.marginLeft = '8px';
+      b.onclick = openCodeModal;
+      return b;
+    };
+
     if (st.status === 'connected') {
       body.appendChild(el('p', { class: 'muted' },
         'Conectado. Os botões de Toner/Reparo nas impressoras enviam o pedido automaticamente para o fornecedor.'));
@@ -785,6 +832,17 @@ async function renderWhatsapp(root) {
       out.onclick = () => confirmDialog('Desconectar este WhatsApp do CentralTI?',
         async () => { await window.api.whatsapp.logout(); });
       body.appendChild(out);
+    } else if (st.pairingCode) {
+      body.appendChild(el('p', { class: 'muted' },
+        'No telefone: WhatsApp → Aparelhos conectados → Conectar aparelho → "Conectar com número de telefone", e digite este código:'));
+      const code = el('div', {}, esc(st.pairingCode));
+      code.style.cssText = 'font-size:2.1em;font-weight:700;letter-spacing:6px;background:#fff;color:#111;border-radius:14px;padding:16px 22px;margin:12px auto;display:inline-block';
+      body.appendChild(code);
+      body.appendChild(el('p', { class: 'muted', style: 'font-size:0.85em' },
+        'O código expira em poucos minutos. Se não funcionar, clique em "Gerar outro".'));
+      const again = el('button', { class: 'btn' }, 'Gerar outro');
+      again.onclick = openCodeModal;
+      body.appendChild(again);
     } else if (st.status === 'qr' && st.qr) {
       body.appendChild(el('p', { class: 'muted' },
         'No celular: WhatsApp → Aparelhos conectados → Conectar aparelho, e escaneie o código:'));
@@ -792,9 +850,13 @@ async function renderWhatsapp(root) {
       img.style.cssText = 'background:#fff;border-radius:14px;padding:12px;margin:8px auto;display:block';
       body.appendChild(img);
       try { img.src = await window.api.qr.generate(st.qr, 360); } catch (_) {}
+      body.appendChild(el('p', { class: 'muted', style: 'font-size:0.85em' },
+        'iPhone com dificuldade no QR? Use a opção abaixo:'));
+      body.appendChild(codeBtn());
     } else {
-      body.appendChild(el('p', { class: 'muted' }, st.status === 'connecting'
-        ? 'Conectando ao WhatsApp… aguarde o QR aparecer.'
+      body.appendChild(el('p', { class: 'muted' },
+        st.status === 'pairing' ? 'Gerando código de ligação…'
+        : st.status === 'connecting' ? 'Conectando ao WhatsApp… aguarde o QR aparecer.'
         : 'Conecte o WhatsApp uma vez para o app poder enviar os pedidos sozinho.'));
       if (st.error && st.status === 'disconnected') {
         const errEl = el('p', { style: 'color:#c0392b;font-size:0.85em;word-break:break-all;margin:8px 0' }, '⚠ ' + st.error);
@@ -802,9 +864,10 @@ async function renderWhatsapp(root) {
       }
       // botão sempre presente — durante "conectando" serve para forçar nova tentativa
       const b = el('button', { class: 'btn btn-primary' },
-        st.status === 'connecting' ? 'Tentar de novo' : 'Conectar WhatsApp');
+        st.status === 'connecting' ? 'Tentar de novo' : 'Conectar WhatsApp (QR)');
       b.onclick = async () => { b.disabled = true; b.textContent = 'Conectando…'; await window.api.whatsapp.connect(); };
       body.appendChild(b);
+      body.appendChild(codeBtn());
     }
   };
 

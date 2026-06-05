@@ -20,9 +20,28 @@ const isShoot = process.argv.includes('--shoot'); // modo de captura de telas (t
 app.setPath('userData', path.join('C:\\ProgramData', 'CentralTI'));
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Log de diagnóstico — apenas no stdout (visível em modo --dev).
+// Instância única: evita duas instâncias a gravar no MESMO ficheiro de dados ao
+// mesmo tempo (uma sobrepõe a outra → perda de dados). A 2ª instância apenas
+// foca a janela já aberta e sai. (Exceto no modo de captura, que pode abrir várias.)
+if (!isShoot && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
+// Log de diagnóstico — na pasta de dados da app (sempre existe; não depende de
+// OneDrive nem do idioma do Windows, ao contrário do antigo caminho no Desktop).
+const _logPath = path.join(app.getPath('userData'), 'centralti-wa-debug.log');
 const _log = (...args) => {
-  process.stdout.write(`[${new Date().toISOString()}] ${args.join(' ')}\n`);
+  const line = `[${new Date().toISOString()}] ${args.join(' ')}\n`;
+  process.stdout.write(line);
+  try { fs.appendFileSync(_logPath, line); } catch (_) {}
 };
 
 let mainWindow = null;
@@ -285,10 +304,16 @@ function registerIpc() {
   ipcMain.handle('whatsapp:connect', async () => {
     _log('[IPC] whatsapp:connect recebido, waBot=', !!waBot);
     if (waBot) {
-      try { await waBot.start(); _log('[IPC] start() concluído, status=', waBot.status); }
-      catch (e) { _log('[IPC] start() ERRO:', e.message); }
+      try { await waBot.connectQr(); _log('[IPC] connectQr() concluído, status=', waBot.status); }
+      catch (e) { _log('[IPC] connectQr() ERRO:', e.message); }
     }
     return waBot ? waBot.getStatus() : { status: 'disconnected', qr: null };
+  });
+  ipcMain.handle('whatsapp:connectWithCode', async (_e, phone) => {
+    _log('[IPC] whatsapp:connectWithCode recebido, waBot=', !!waBot);
+    if (!waBot) return { ok: false, error: 'bot indisponível' };
+    try { return await waBot.connectWithCode(phone); }
+    catch (e) { _log('[IPC] connectWithCode() ERRO:', e.message); return { ok: false, error: e.message }; }
   });
   ipcMain.handle('whatsapp:logout', async () => (waBot ? waBot.logout() : { ok: true }));
   ipcMain.handle('whatsapp:send', async (_e, to, text) => {

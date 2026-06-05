@@ -35,15 +35,18 @@ class WhatsAppBot {
     this.authDir = authDir;
     this.onEvent = onEvent || (() => {});
     this.sock = null;
-    this.status = 'disconnected'; // disconnected | connecting | qr | connected
+    this.status = 'disconnected'; // disconnected | connecting | qr | pairing | connected
     this.qr = null;
+    this.pairingCode = null;      // código de 8 dígitos (alternativa ao QR, p/ iPhone)
+    this._pairPhone = null;       // número a emparelhar por código (digits c/ DDI)
     this.lastError = null;
     this._starting = false;       // trava só durante o setup assíncrono
     this._manualLogout = false;
     this._reconnectTimer = null;
+    this._reconnectAttempts = 0;  // p/ recuo progressivo (evita religar a cada 3s p/ sempre)
   }
 
-  getStatus() { return { status: this.status, qr: this.qr, error: this.lastError }; }
+  getStatus() { return { status: this.status, qr: this.qr, pairingCode: this.pairingCode, error: this.lastError }; }
   _emit() { try { this.onEvent(this.getStatus()); } catch (_) {} }
   isPaired() { return fs.existsSync(path.join(this.authDir, 'creds.json')); }
 
@@ -100,9 +103,12 @@ class WhatsAppBot {
       sock.ev.on('connection.update', (u) => {
         if (this.sock !== mySock) return;   // ignora eventos de socket obsoleto
         const { connection, lastDisconnect, qr } = u;
-        if (qr) { this.qr = qr; this.status = 'qr'; this._emit(); }
+        // Em modo "código de número" ignoramos o QR (senão a UI saltava p/ o QR).
+        if (qr && !this._pairPhone) { this.qr = qr; this.status = 'qr'; this._emit(); }
         if (connection === 'open') {
-          this.status = 'connected'; this.qr = null; this._emit();
+          this.status = 'connected'; this.qr = null;
+          this.pairingCode = null; this._pairPhone = null;
+          this._reconnectAttempts = 0; this._emit();
         } else if (connection === 'close') {
           const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
             ? lastDisconnect.error.output.statusCode : null;
@@ -116,12 +122,35 @@ class WhatsAppBot {
             try { fs.rmSync(this.authDir, { recursive: true, force: true }); } catch (_) {}
           } else if (!this._manualLogout) {
             this._clearReconnect();
+            // Recuo progressivo: 3s, 6s, 12s… até ao máximo de 60s. Evita martelar
+            // a rede/log quando o WhatsApp está inalcançável (ex.: ENOTFOUND).
+            const backoff = Math.min(3000 * Math.pow(2, this._reconnectAttempts), 60000);
+            this._reconnectAttempts++;
             this._reconnectTimer = setTimeout(() => {
               if (!this._manualLogout && this.status !== 'connected') this.start().catch(() => {});
-            }, 3000);
+            }, backoff);
           }
         }
       });
+
+      // Modo "código de número" (alternativa ao QR, útil p/ iPhone): pede o código
+      // de emparelhamento. Só funciona se ainda não registado; um pequeno atraso
+      // deixa o socket estabilizar antes do pedido.
+      if (this._pairPhone && !state.creds.registered) {
+        setTimeout(async () => {
+          if (this.sock !== mySock) return;
+          try {
+            const code = await mySock.requestPairingCode(this._pairPhone);
+            this.pairingCode = code;
+            this.status = 'pairing';
+            this.lastError = null;
+            this._emit();
+          } catch (e) {
+            this.lastError = 'Falha ao gerar código: ' + (e.message || String(e));
+            this._emit();
+          }
+        }, 2500);
+      }
 
       this._starting = false; // setup concluído (socket criado e ouvindo)
     } catch (e) {
@@ -131,6 +160,27 @@ class WhatsAppBot {
       this.status = 'disconnected'; this.qr = null; this._emit();
       throw e;
     }
+  }
+
+  // Liga por QR (limpa qualquer modo de código pendente).
+  async connectQr() {
+    this._pairPhone = null;
+    this.pairingCode = null;
+    this._reconnectAttempts = 0;
+    return this.start();
+  }
+
+  // Liga por código de número (alternativa ao QR — útil quando o QR falha no iPhone).
+  // number: dígitos com ou sem DDI; assume Brasil (55) se faltar.
+  async connectWithCode(number) {
+    let d = String(number || '').replace(/\D/g, '');
+    if (!d) return { ok: false, error: 'número inválido' };
+    if (d.length <= 11) d = '55' + d; // DDI Brasil
+    this._pairPhone = d;
+    this.pairingCode = null;
+    this._reconnectAttempts = 0;
+    try { await this.start(); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message || String(e) }; }
   }
 
   async sendText(number, text) {
@@ -156,7 +206,8 @@ class WhatsAppBot {
     try { if (s) await s.logout(); } catch (_) {}
     try { if (s) s.end(); } catch (_) {}
     try { fs.rmSync(this.authDir, { recursive: true, force: true }); } catch (_) {}
-    this.status = 'disconnected'; this.qr = null; this._emit();
+    this.status = 'disconnected'; this.qr = null;
+    this.pairingCode = null; this._pairPhone = null; this._emit();
     return { ok: true };
   }
 

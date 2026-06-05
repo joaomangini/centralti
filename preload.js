@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('api', {
   whatsapp: {
     status:  () => ipcRenderer.invoke('whatsapp:status'),
     connect: () => ipcRenderer.invoke('whatsapp:connect'),
+    connectWithCode: (phone) => ipcRenderer.invoke('whatsapp:connectWithCode', phone),
     logout:  () => ipcRenderer.invoke('whatsapp:logout'),
     send:    (to, text) => ipcRenderer.invoke('whatsapp:send', to, text),
     onEvent: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('whatsapp:event', fn); return fn; },
