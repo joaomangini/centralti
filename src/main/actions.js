@@ -21,9 +21,14 @@ function validHost(h) {
 function run(cmd, args) {
   return new Promise((resolve) => {
     const p = spawn(cmd, args, { windowsHide: true });
-    let out = '', err = '';
-    p.stdout.on('data', (d) => { out += d.toString(); });
-    p.stderr.on('data', (d) => { err += d.toString(); });
+    let out = '',
+      err = '';
+    p.stdout.on('data', (d) => {
+      out += d.toString();
+    });
+    p.stderr.on('data', (d) => {
+      err += d.toString();
+    });
     p.on('close', (code) => resolve({ ok: code === 0, code, out: out.trim(), err: err.trim() }));
     p.on('error', (e) => resolve({ ok: false, code: -1, out: '', err: e.message }));
   });
@@ -31,12 +36,28 @@ function run(cmd, args) {
 
 function restart(host, { message = 'Reinicialização remota pelo CentralTI', delay = 10 } = {}) {
   if (!validHost(host)) return Promise.reject(new Error('host inválido'));
-  return run('shutdown', ['/r', '/m', `\\\\${host.trim()}`, '/t', String(delay), '/c', String(message).slice(0, 120)]);
+  return run('shutdown', [
+    '/r',
+    '/m',
+    `\\\\${host.trim()}`,
+    '/t',
+    String(delay),
+    '/c',
+    String(message).slice(0, 120)
+  ]);
 }
 
 function shutdown(host, { message = 'Desligamento remoto pelo CentralTI', delay = 10 } = {}) {
   if (!validHost(host)) return Promise.reject(new Error('host inválido'));
-  return run('shutdown', ['/s', '/m', `\\\\${host.trim()}`, '/t', String(delay), '/c', String(message).slice(0, 120)]);
+  return run('shutdown', [
+    '/s',
+    '/m',
+    `\\\\${host.trim()}`,
+    '/t',
+    String(delay),
+    '/c',
+    String(message).slice(0, 120)
+  ]);
 }
 
 function abort(host) {

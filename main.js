@@ -41,7 +41,9 @@ const _logPath = path.join(app.getPath('userData'), 'centralti-wa-debug.log');
 const _log = (...args) => {
   const line = `[${new Date().toISOString()}] ${args.join(' ')}\n`;
   process.stdout.write(line);
-  try { fs.appendFileSync(_logPath, line); } catch (_) {}
+  try {
+    fs.appendFileSync(_logPath, line);
+  } catch (_) {}
 };
 
 let mainWindow = null;
@@ -57,8 +59,14 @@ function migrateDefaultVnc() {
   let changed = false;
   devices.forEach((d) => {
     if (d.tipo !== 'maquina') return;
-    if (!d.vncPorta) { d.vncPorta = '5900'; changed = true; }
-    if (!d.vncSenha) { d.vncSenha = 'teste'; changed = true; }
+    if (!d.vncPorta) {
+      d.vncPorta = '5900';
+      changed = true;
+    }
+    if (!d.vncSenha) {
+      d.vncSenha = 'teste';
+      changed = true;
+    }
   });
   if (changed) store.setCollection('devices', encDevices(devices));
 }
@@ -66,14 +74,21 @@ function migrateDefaultVnc() {
 function migrateOldUserData() {
   const newDb = path.join(app.getPath('userData'), 'centralti-data.json');
   if (fs.existsSync(newDb)) return;
-  const oldDb = path.join(require('os').homedir(), 'AppData', 'Roaming', 'CentralTI', 'centralti-data.json');
+  const oldDb = path.join(
+    require('os').homedir(),
+    'AppData',
+    'Roaming',
+    'CentralTI',
+    'centralti-data.json'
+  );
   if (!fs.existsSync(oldDb)) return;
   try {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     const raw = JSON.parse(fs.readFileSync(oldDb, 'utf8'));
     if (Array.isArray(raw.devices)) {
       raw.devices = raw.devices.map((d) =>
-        d && d.vncSenha ? { ...d, vncSenha: decField(d.vncSenha) } : d);
+        d && d.vncSenha ? { ...d, vncSenha: decField(d.vncSenha) } : d
+      );
     }
     fs.writeFileSync(newDb, JSON.stringify(raw, null, 2), 'utf8');
     _log('[migração] dados copiados para diretório partilhado:', newDb);
@@ -128,16 +143,19 @@ function encField(plain) {
 
 function decField(val) {
   if (typeof val === 'string' && val.startsWith(ENC_PREFIX)) {
-    try { return safeStorage.decryptString(Buffer.from(val.slice(ENC_PREFIX.length), 'base64')); }
-    catch (_) { return ''; } // ex.: backup restaurado em outro usuário Windows
+    try {
+      return safeStorage.decryptString(Buffer.from(val.slice(ENC_PREFIX.length), 'base64'));
+    } catch (_) {
+      return '';
+    } // ex.: backup restaurado em outro usuário Windows
   }
   return val;
 }
 
-const encDevices = (items) => (items || []).map((d) =>
-  d && d.vncSenha ? { ...d, vncSenha: encField(d.vncSenha) } : d);
-const decDevices = (items) => (items || []).map((d) =>
-  d && d.vncSenha ? { ...d, vncSenha: decField(d.vncSenha) } : d);
+const encDevices = (items) =>
+  (items || []).map((d) => (d && d.vncSenha ? { ...d, vncSenha: encField(d.vncSenha) } : d));
+const decDevices = (items) =>
+  (items || []).map((d) => (d && d.vncSenha ? { ...d, vncSenha: decField(d.vncSenha) } : d));
 
 function dbForRenderer() {
   const all = store.getAll();
@@ -151,15 +169,19 @@ function mainUid() {
 }
 
 function looksLikeMachine(v) {
-  return v && typeof v === 'object' && !Array.isArray(v) &&
+  return (
+    v &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
     typeof v.host === 'string' &&
-    (typeof v.name === 'string' || typeof v.nome === 'string');
+    (typeof v.name === 'string' || typeof v.nome === 'string')
+  );
 }
 
 // converte um registro (WayMon: name/sector/port/password/user) em device do CentralTI
 function toDevice(m) {
   if (m.tipo) return m; // já está no formato CentralTI
-  const porta = (m.port && Number(m.port) !== 5900) ? String(m.port) : (m.vncPorta || '');
+  const porta = m.port && Number(m.port) !== 5900 ? String(m.port) : m.vncPorta || '';
   return {
     id: m.id || mainUid(),
     tipo: 'maquina',
@@ -184,7 +206,7 @@ function normalizeImport(raw) {
   if (raw && typeof raw === 'object') {
     const out = {
       devices: Array.isArray(raw.devices) ? raw.devices.slice() : [],
-      toners:  Array.isArray(raw.toners)  ? raw.toners  : [],
+      toners: Array.isArray(raw.toners) ? raw.toners : [],
       history: Array.isArray(raw.history) ? raw.history : [],
       settings: raw.settings,
       meta: raw.meta
@@ -244,7 +266,7 @@ function registerIpc() {
 
   /* -------------------- IPC: monitoramento -------------------- */
 
-  ipcMain.handle('monitor:getSnapshot', () => monitor ? monitor.getAll() : {});
+  ipcMain.handle('monitor:getSnapshot', () => (monitor ? monitor.getAll() : {}));
 
   ipcMain.handle('monitor:refresh', async () => {
     if (monitor) await monitor.refresh();
@@ -300,46 +322,71 @@ function registerIpc() {
 
   /* -------------------- IPC: WhatsApp bot (Baileys) -------------------- */
 
-  ipcMain.handle('whatsapp:status', () => (waBot ? waBot.getStatus() : { status: 'disconnected', qr: null }));
+  ipcMain.handle('whatsapp:status', () =>
+    waBot ? waBot.getStatus() : { status: 'disconnected', qr: null }
+  );
   ipcMain.handle('whatsapp:connect', async () => {
     _log('[IPC] whatsapp:connect recebido, waBot=', !!waBot);
     if (waBot) {
-      try { await waBot.connectQr(); _log('[IPC] connectQr() concluído, status=', waBot.status); }
-      catch (e) { _log('[IPC] connectQr() ERRO:', e.message); }
+      try {
+        await waBot.connectQr();
+        _log('[IPC] connectQr() concluído, status=', waBot.status);
+      } catch (e) {
+        _log('[IPC] connectQr() ERRO:', e.message);
+      }
     }
     return waBot ? waBot.getStatus() : { status: 'disconnected', qr: null };
   });
   ipcMain.handle('whatsapp:connectWithCode', async (_e, phone) => {
     _log('[IPC] whatsapp:connectWithCode recebido, waBot=', !!waBot);
     if (!waBot) return { ok: false, error: 'bot indisponível' };
-    try { return await waBot.connectWithCode(phone); }
-    catch (e) { _log('[IPC] connectWithCode() ERRO:', e.message); return { ok: false, error: e.message }; }
+    try {
+      return await waBot.connectWithCode(phone);
+    } catch (e) {
+      _log('[IPC] connectWithCode() ERRO:', e.message);
+      return { ok: false, error: e.message };
+    }
   });
   ipcMain.handle('whatsapp:logout', async () => (waBot ? waBot.logout() : { ok: true }));
   ipcMain.handle('whatsapp:send', async (_e, to, text) => {
     if (!waBot) return { ok: false, error: 'bot indisponível' };
-    try { return await waBot.sendText(to, text); }
-    catch (e) { return { ok: false, error: e.message }; }
+    try {
+      return await waBot.sendText(to, text);
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
   });
 
   // Abre a página da impressora (ou qualquer URL http) no Microsoft Edge.
   ipcMain.handle('open:edge', async (_e, url) => {
     if (!/^https?:\/\//i.test(url || '')) return { ok: false, error: 'URL inválida' };
-    try { await shell.openExternal('microsoft-edge:' + url); return { ok: true }; }
-    catch (e) {
-      try { await shell.openExternal(url); return { ok: true, fallback: true }; } // navegador padrão
-      catch (e2) { return { ok: false, error: e2.message }; }
+    try {
+      await shell.openExternal('microsoft-edge:' + url);
+      return { ok: true };
+    } catch (_e) {
+      try {
+        await shell.openExternal(url);
+        return { ok: true, fallback: true };
+      } catch (e2) {
+        // navegador padrão
+        return { ok: false, error: e2.message };
+      }
     }
   });
 
   ipcMain.handle('action:run', async (_e, type, host, opts) => {
     try {
       switch (type) {
-        case 'restart':  return await actions.restart(host, opts);
-        case 'shutdown': return await actions.shutdown(host, opts);
-        case 'abort':    return await actions.abort(host);
-        case 'message':  return await actions.message(host, opts && opts.text);
-        default: return { ok: false, err: 'ação desconhecida' };
+        case 'restart':
+          return await actions.restart(host, opts);
+        case 'shutdown':
+          return await actions.shutdown(host, opts);
+        case 'abort':
+          return await actions.abort(host);
+        case 'message':
+          return await actions.message(host, opts && opts.text);
+        default:
+          return { ok: false, err: 'ação desconhecida' };
       }
     } catch (e) {
       return { ok: false, err: e.message };
@@ -397,7 +444,10 @@ app.whenReady().then(async () => {
   }
 
   startApp();
-  if (isShoot) { runShoot(); return; }
+  if (isShoot) {
+    runShoot();
+    return;
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0 && !licenseWindow) createWindow();
@@ -434,28 +484,34 @@ function createActivationWindow(lic) {
   licenseWindow.setMenuBarVisibility(false);
   licenseWindow.loadFile(path.join(__dirname, 'src', 'renderer', 'activation.html'));
   licenseWindow.webContents.on('did-finish-load', () => {
-    if (licenseWindow && !licenseWindow.isDestroyed()) licenseWindow.webContents.send('license:state', lic);
+    if (licenseWindow && !licenseWindow.isDestroyed())
+      licenseWindow.webContents.send('license:state', lic);
   });
-  licenseWindow.on('closed', () => { licenseWindow = null; });
+  licenseWindow.on('closed', () => {
+    licenseWindow = null;
+  });
 }
 
 // Revalida a licença periodicamente enquanto o app roda (pega revogação online "na hora").
 function startLicenseWatch() {
   if (licenseTimer) clearInterval(licenseTimer);
-  licenseTimer = setInterval(async () => {
-    const lic = await license.evaluate(app.getPath('userData'));
-    if (lic.status !== 'ok') {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        dialog.showMessageBoxSync(mainWindow, {
-          type: 'warning',
-          title: 'Licença',
-          message: lic.reason || 'A licença deixou de ser válida.',
-          detail: 'O aplicativo será fechado. Reabra para ativar uma nova licença.'
-        });
+  licenseTimer = setInterval(
+    async () => {
+      const lic = await license.evaluate(app.getPath('userData'));
+      if (lic.status !== 'ok') {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          dialog.showMessageBoxSync(mainWindow, {
+            type: 'warning',
+            title: 'Licença',
+            message: lic.reason || 'A licença deixou de ser válida.',
+            detail: 'O aplicativo será fechado. Reabra para ativar uma nova licença.'
+          });
+        }
+        app.quit();
       }
-      app.quit();
-    }
-  }, 6 * 60 * 60 * 1000); // a cada 6 horas
+    },
+    6 * 60 * 60 * 1000
+  ); // a cada 6 horas
 }
 
 function registerLicenseIpc() {
@@ -465,12 +521,19 @@ function registerLicenseIpc() {
     const res = license.verifyTokenOffline(key);
     if (!res.valid) return { ok: false, error: res.reason };
     const rev = await license.checkRevocation(license.getMachineId());
-    if (rev.revoked) return { ok: false, error: rev.message || 'Licença bloqueada pelo fornecedor.' };
-    try { license.saveLicense(app.getPath('userData'), key); }
-    catch (e) { return { ok: false, error: 'Não foi possível salvar a licença: ' + e.message }; }
+    if (rev.revoked)
+      return { ok: false, error: rev.message || 'Licença bloqueada pelo fornecedor.' };
+    try {
+      license.saveLicense(app.getPath('userData'), key);
+    } catch (e) {
+      return { ok: false, error: 'Não foi possível salvar a licença: ' + e.message };
+    }
     return { ok: true, payload: res.payload };
   });
-  ipcMain.handle('license:restart', () => { app.relaunch(); app.exit(0); });
+  ipcMain.handle('license:restart', () => {
+    app.relaunch();
+    app.exit(0);
+  });
 }
 
 /* ------------------------- captura de telas ------------------------- */
@@ -479,19 +542,109 @@ function seedShootData(s) {
   const now = new Date();
   const iso = (m) => new Date(now.getFullYear(), now.getMonth() - m, 10).toISOString();
   s.db.devices = [
-    { id: 'd1', tipo: 'maquina', nome: 'PC-RECEPCAO-01', setor: 'Recepção', host: '127.0.0.1', usuario: 'ana.paula', patrimonio: 'PAT-1001', criadoEm: iso(3) },
-    { id: 'd2', tipo: 'maquina', nome: 'PC-FARMACIA-02', setor: 'Farmácia', host: 'localhost', usuario: 'carlos.melo', patrimonio: 'PAT-1002', criadoEm: iso(2) },
-    { id: 'd3', tipo: 'maquina', nome: 'PC-UTI-05', setor: 'UTI', host: '10.255.255.1', usuario: 'enf.julia', patrimonio: 'PAT-1003', criadoEm: iso(1) },
-    { id: 'd4', tipo: 'maquina', nome: 'PC-TI-NOTE', setor: 'TI', host: '', usuario: 'suporte', patrimonio: 'PAT-1004', criadoEm: iso(1) },
-    { id: 'p1', tipo: 'impressora', nome: 'IMP-RECEPCAO', setor: 'Recepção', modelo: 'HP LaserJet M428', ip: '192.168.0.31', tonerModelo: 'HP CF259A', patrimonio: 'PAT-2001' },
-    { id: 'p2', tipo: 'impressora', nome: 'IMP-FARMACIA', setor: 'Farmácia', modelo: 'Brother HL-L2360', ip: '192.168.0.32', tonerModelo: '', patrimonio: 'PAT-2002' }
+    {
+      id: 'd1',
+      tipo: 'maquina',
+      nome: 'PC-RECEPCAO-01',
+      setor: 'Recepção',
+      host: '127.0.0.1',
+      usuario: 'ana.paula',
+      patrimonio: 'PAT-1001',
+      criadoEm: iso(3)
+    },
+    {
+      id: 'd2',
+      tipo: 'maquina',
+      nome: 'PC-FARMACIA-02',
+      setor: 'Farmácia',
+      host: 'localhost',
+      usuario: 'carlos.melo',
+      patrimonio: 'PAT-1002',
+      criadoEm: iso(2)
+    },
+    {
+      id: 'd3',
+      tipo: 'maquina',
+      nome: 'PC-UTI-05',
+      setor: 'UTI',
+      host: '10.255.255.1',
+      usuario: 'enf.julia',
+      patrimonio: 'PAT-1003',
+      criadoEm: iso(1)
+    },
+    {
+      id: 'd4',
+      tipo: 'maquina',
+      nome: 'PC-TI-NOTE',
+      setor: 'TI',
+      host: '',
+      usuario: 'suporte',
+      patrimonio: 'PAT-1004',
+      criadoEm: iso(1)
+    },
+    {
+      id: 'p1',
+      tipo: 'impressora',
+      nome: 'IMP-RECEPCAO',
+      setor: 'Recepção',
+      modelo: 'HP LaserJet M428',
+      ip: '192.168.0.31',
+      tonerModelo: 'HP CF259A',
+      patrimonio: 'PAT-2001'
+    },
+    {
+      id: 'p2',
+      tipo: 'impressora',
+      nome: 'IMP-FARMACIA',
+      setor: 'Farmácia',
+      modelo: 'Brother HL-L2360',
+      ip: '192.168.0.32',
+      tonerModelo: '',
+      patrimonio: 'PAT-2002'
+    }
   ];
   s.db.toners = [
-    { id: 't1', marca: 'HP', modelo: 'CF259A', status: 'Em estoque', setor: 'Recepção', criadoEm: iso(4) },
-    { id: 't2', marca: 'HP', modelo: 'CF259A', status: 'Em estoque', setor: 'Almoxarifado', criadoEm: iso(2) },
-    { id: 't3', marca: 'HP', modelo: 'CF259A', status: 'Em uso', setor: 'Recepção', impressora: 'IMP-RECEPCAO', criadoEm: iso(1) },
-    { id: 't4', marca: 'Brother', modelo: 'TN-2370', status: 'Em estoque', setor: 'Almoxarifado', criadoEm: iso(1) },
-    { id: 't5', marca: 'Samsung', modelo: 'MLT-D111S', status: 'Em estoque', setor: 'TI', criadoEm: iso(0) }
+    {
+      id: 't1',
+      marca: 'HP',
+      modelo: 'CF259A',
+      status: 'Em estoque',
+      setor: 'Recepção',
+      criadoEm: iso(4)
+    },
+    {
+      id: 't2',
+      marca: 'HP',
+      modelo: 'CF259A',
+      status: 'Em estoque',
+      setor: 'Almoxarifado',
+      criadoEm: iso(2)
+    },
+    {
+      id: 't3',
+      marca: 'HP',
+      modelo: 'CF259A',
+      status: 'Em uso',
+      setor: 'Recepção',
+      impressora: 'IMP-RECEPCAO',
+      criadoEm: iso(1)
+    },
+    {
+      id: 't4',
+      marca: 'Brother',
+      modelo: 'TN-2370',
+      status: 'Em estoque',
+      setor: 'Almoxarifado',
+      criadoEm: iso(1)
+    },
+    {
+      id: 't5',
+      marca: 'Samsung',
+      modelo: 'MLT-D111S',
+      status: 'Em estoque',
+      setor: 'TI',
+      criadoEm: iso(0)
+    }
   ];
   s.db.settings.fornecedorNome = 'FG Copiadora';
   s.db.settings.fornecedorWhats = '67 99999-9999';
@@ -503,10 +656,42 @@ function seedShootData(s) {
     { id: 'h5', ts: iso(1), tipo: 'Remoção', alvo: 'Toner Brother TN-2370' },
     { id: 'h6', ts: iso(1), tipo: 'Cadastro', alvo: 'Toner Samsung MLT-D111S' },
     { id: 'h7', ts: iso(0), tipo: 'Remoção', alvo: 'Toner HP CF259A' },
-    { id: 'c1', ts: iso(0), tipo: 'Chamado', kind: 'toner', alvo: 'IMP-RECEPCAO', setor: 'Recepção', titulo: 'Pedir troca de toner' },
-    { id: 'c2', ts: iso(0), tipo: 'Chamado', kind: 'reparo', alvo: 'IMP-FARMACIA', setor: 'Farmácia', titulo: 'Solicitar reparo' },
-    { id: 'c3', ts: iso(0), tipo: 'Chamado', kind: 'toner', alvo: 'IMP-RECEPCAO', setor: 'Recepção', titulo: 'Pedir troca de toner' },
-    { id: 'c4', ts: iso(1), tipo: 'Chamado', kind: 'reparo', alvo: 'IMP-RECEPCAO', setor: 'Recepção', titulo: 'Solicitar reparo' }
+    {
+      id: 'c1',
+      ts: iso(0),
+      tipo: 'Chamado',
+      kind: 'toner',
+      alvo: 'IMP-RECEPCAO',
+      setor: 'Recepção',
+      titulo: 'Pedir troca de toner'
+    },
+    {
+      id: 'c2',
+      ts: iso(0),
+      tipo: 'Chamado',
+      kind: 'reparo',
+      alvo: 'IMP-FARMACIA',
+      setor: 'Farmácia',
+      titulo: 'Solicitar reparo'
+    },
+    {
+      id: 'c3',
+      ts: iso(0),
+      tipo: 'Chamado',
+      kind: 'toner',
+      alvo: 'IMP-RECEPCAO',
+      setor: 'Recepção',
+      titulo: 'Pedir troca de toner'
+    },
+    {
+      id: 'c4',
+      ts: iso(1),
+      tipo: 'Chamado',
+      kind: 'reparo',
+      alvo: 'IMP-RECEPCAO',
+      setor: 'Recepção',
+      titulo: 'Solicitar reparo'
+    }
   ];
   s.save();
 }
@@ -516,20 +701,22 @@ async function runShoot() {
   fs.mkdirSync(dir, { recursive: true });
   const wc = mainWindow.webContents;
   await new Promise((r) => wc.once('did-finish-load', r));
-  await delay(5000);                      // deixa o 1º ciclo do monitor concluir (ping + WMI)
-  try { if (monitor) monitor.stop(); } catch (_) {} // sem reagendamentos durante a captura
+  await delay(5000); // deixa o 1º ciclo do monitor concluir (ping + WMI)
+  try {
+    if (monitor) monitor.stop();
+  } catch (_) {} // sem reagendamentos durante a captura
 
   const shots = [
-    ['dashboard',            'navigate("dashboard")', 900],
-    ['inventario',           'Inv.seg="maquina"; navigate("inventario")', 900],
-    ['inventario-impressora','Inv.seg="impressora"; navigate("inventario")', 900],
-    ['inventario-toner',     'Inv.seg="toner"; navigate("inventario")', 900],
-    ['monitoramento',        'Mon.openGroup="Recepção"; navigate("monitoramento")', 3500],
-    ['relatorios-chamados',  'Rel.seg="chamados"; navigate("relatorios")', 1200],
-    ['relatorios-consumo',   'Rel.seg="consumo"; navigate("relatorios")', 1300],
+    ['dashboard', 'navigate("dashboard")', 900],
+    ['inventario', 'Inv.seg="maquina"; navigate("inventario")', 900],
+    ['inventario-impressora', 'Inv.seg="impressora"; navigate("inventario")', 900],
+    ['inventario-toner', 'Inv.seg="toner"; navigate("inventario")', 900],
+    ['monitoramento', 'Mon.openGroup="Recepção"; navigate("monitoramento")', 3500],
+    ['relatorios-chamados', 'Rel.seg="chamados"; navigate("relatorios")', 1200],
+    ['relatorios-consumo', 'Rel.seg="consumo"; navigate("relatorios")', 1300],
     ['relatorios-etiquetas', 'Rel.seg="etiquetas"; navigate("relatorios")', 2200],
-    ['whatsapp',             'navigate("whatsapp")', 7000],
-    ['config',               'navigate("config")', 800]
+    ['whatsapp', 'navigate("whatsapp")', 7000],
+    ['config', 'navigate("config")', 800]
   ];
   for (const [name, js, wait] of shots) {
     try {
@@ -538,7 +725,9 @@ async function runShoot() {
       const img = await wc.capturePage();
       fs.writeFileSync(path.join(dir, name + '.png'), img.toPNG());
       console.log('shot:', name);
-    } catch (e) { console.log('shot-erro', name, e.message); }
+    } catch (e) {
+      console.log('shot-erro', name, e.message);
+    }
   }
   app.quit();
 }

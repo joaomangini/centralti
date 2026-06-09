@@ -1,0 +1,59 @@
+{
+  // Formatação automática ao salvar (Prettier como formatador padrão)
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.formatOnSave": true,
+  "editor.codeActionsOnSave": {
+    "source.fixAll.eslint": "explicit"
+  },
+
+  "[javascript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[json]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[jsonc]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[html]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[css]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+
+  // ESLint usa a flat config do projeto
+  "eslint.validate": ["javascript"],
+  "eslint.useFlatConfig": true,
+
+  // Corretor ortográfico em português + inglês (termos técnicos)
+  "cSpell.language": "pt-BR,en",
+  "cSpell.words": [
+    "CentralTI",
+    "WayMon",
+    "noVNC",
+    "novnc",
+    "Baileys",
+    "whiskeysockets",
+    "ipcRenderer",
+    "contextBridge",
+    "SNMP",
+    "Toner",
+    "toners",
+    "inventario",
+    "relatorios",
+    "chamados",
+    "fornecedor",
+    "userData",
+    "preload"
+  ],
+
+  // Não vigiar pastas pesadas / geradas
+  "files.exclude": {
+    "node_modules": true,
+    "dist": true,
+    "out": true
+  },
+
+  "files.eol": "\n"
+}

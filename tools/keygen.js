@@ -29,7 +29,9 @@ const days = parseInt(arg('days', '365'), 10);
 const plan = arg('plan', 'anual');
 
 if (!machine) {
-  console.error('uso: node tools/keygen.js --machine XXXX-XXXX-XXXX-XXXX --name "Cliente" --days 365');
+  console.error(
+    'uso: node tools/keygen.js --machine XXXX-XXXX-XXXX-XXXX --name "Cliente" --days 365'
+  );
   process.exit(1);
 }
 
@@ -51,7 +53,8 @@ const payload = {
 const payloadBuf = Buffer.from(JSON.stringify(payload), 'utf8');
 const privateKey = crypto.createPrivateKey(fs.readFileSync(privPath));
 const sig = crypto.sign(null, payloadBuf, privateKey);
-const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64url = (b) =>
+  b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const token = b64url(payloadBuf) + '.' + b64url(sig);
 
 console.log('Licença emitida:');

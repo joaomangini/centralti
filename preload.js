@@ -4,10 +4,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   // Dados
-  getAll:        () => ipcRenderer.invoke('db:getAll'),
+  getAll: () => ipcRenderer.invoke('db:getAll'),
   setCollection: (name, items) => ipcRenderer.invoke('db:setCollection', name, items),
-  exportDb:      () => ipcRenderer.invoke('db:export'),
-  importDb:      () => ipcRenderer.invoke('db:import'),
+  exportDb: () => ipcRenderer.invoke('db:export'),
+  importDb: () => ipcRenderer.invoke('db:import'),
 
   // Configurações
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -18,17 +18,21 @@ contextBridge.exposeInMainWorld('api', {
 
   // Licenciamento
   license: {
-    get:       () => ipcRenderer.invoke('license:get'),
+    get: () => ipcRenderer.invoke('license:get'),
     machineId: () => ipcRenderer.invoke('license:machineId'),
-    activate:  (key) => ipcRenderer.invoke('license:activate', key),
-    restart:   () => ipcRenderer.invoke('license:restart'),
-    onState:   (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('license:state', fn); return fn; }
+    activate: (key) => ipcRenderer.invoke('license:activate', key),
+    restart: () => ipcRenderer.invoke('license:restart'),
+    onState: (cb) => {
+      const fn = (_e, d) => cb(d);
+      ipcRenderer.on('license:state', fn);
+      return fn;
+    }
   },
 
   // Monitoramento
   monitor: {
     getSnapshot: () => ipcRenderer.invoke('monitor:getSnapshot'),
-    refresh:     () => ipcRenderer.invoke('monitor:refresh'),
+    refresh: () => ipcRenderer.invoke('monitor:refresh'),
     onUpdate: (cb) => {
       const fn = (_e, data) => cb(data);
       ipcRenderer.on('monitor:update', fn);
@@ -62,12 +66,16 @@ contextBridge.exposeInMainWorld('api', {
 
   // WhatsApp bot (Baileys) — conecta 1x e envia automaticamente
   whatsapp: {
-    status:  () => ipcRenderer.invoke('whatsapp:status'),
+    status: () => ipcRenderer.invoke('whatsapp:status'),
     connect: () => ipcRenderer.invoke('whatsapp:connect'),
     connectWithCode: (phone) => ipcRenderer.invoke('whatsapp:connectWithCode', phone),
-    logout:  () => ipcRenderer.invoke('whatsapp:logout'),
-    send:    (to, text) => ipcRenderer.invoke('whatsapp:send', to, text),
-    onEvent: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('whatsapp:event', fn); return fn; },
+    logout: () => ipcRenderer.invoke('whatsapp:logout'),
+    send: (to, text) => ipcRenderer.invoke('whatsapp:send', to, text),
+    onEvent: (cb) => {
+      const fn = (_e, d) => cb(d);
+      ipcRenderer.on('whatsapp:event', fn);
+      return fn;
+    },
     offEvent: (fn) => ipcRenderer.removeListener('whatsapp:event', fn)
   }
 });

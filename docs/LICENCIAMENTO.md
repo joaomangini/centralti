@@ -4,8 +4,8 @@ Modelo: **assinatura (com validade)**, **amarrada à máquina**, com **revogaç�
 
 ## Visão geral
 
-- Cada licença é um *token* assinado com a sua **chave privada** (Ed25519).
-- O app traz só a **chave pública** e apenas *verifica* — ninguém consegue forjar
+- Cada licença é um _token_ assinado com a sua **chave privada** (Ed25519).
+- O app traz só a **chave pública** e apenas _verifica_ — ninguém consegue forjar
   uma licença nem esticar a validade sem a sua chave privada.
 - O token contém: cliente, ID da máquina, plano, data de emissão e de expiração.
 - Verificação **offline** (assinatura + máquina + validade) funciona sem internet.
@@ -14,19 +14,21 @@ Modelo: **assinatura (com validade)**, **amarrada à máquina**, com **revogaç�
 
 ## Arquivos
 
-| Arquivo | O que é | Versionar? |
-|---|---|---|
-| `src/main/license.js` | Verificação no app (tem a chave **pública**) | Sim |
-| `tools/genkeys.js` | Gera o par de chaves (1x) | Sim |
-| `tools/keygen.js` | Emite licença por cliente | Sim |
-| `tools/private-key.pem` | Sua chave **privada** | **NUNCA** (no .gitignore) |
+| Arquivo                 | O que é                                      | Versionar?                |
+| ----------------------- | -------------------------------------------- | ------------------------- |
+| `src/main/license.js`   | Verificação no app (tem a chave **pública**) | Sim                       |
+| `tools/genkeys.js`      | Gera o par de chaves (1x)                    | Sim                       |
+| `tools/keygen.js`       | Emite licença por cliente                    | Sim                       |
+| `tools/private-key.pem` | Sua chave **privada**                        | **NUNCA** (no .gitignore) |
 
 ## Passo a passo
 
 ### 1. Uma vez (já feito)
+
 ```
 node tools/genkeys.js
 ```
+
 Gera `tools/private-key.pem` (guarde com segurança, faça backup) e imprime a chave
 pública, que já está colada em `src/main/license.js`.
 
@@ -34,6 +36,7 @@ pública, que já está colada em `src/main/license.js`.
 > param de funcionar**. Só faça isso se a privada vazar.
 
 ### 2. Quando um cliente compra
+
 1. O cliente abre o app → tela **Ativar licença** → te envia o **ID da máquina**.
 2. Você emite a licença:
    ```
@@ -42,11 +45,13 @@ pública, que já está colada em `src/main/license.js`.
 3. Envie o **TOKEN** impresso. O cliente cola na tela e ativa.
 
 ### 3. Renovação
+
 É só emitir um novo token com mais dias e o cliente colar de novo. Quando o token
 antigo expira, o app bloqueia sozinho e pede a nova chave.
 
 ### 4. Bloquear na hora (inadimplência)
-1. Crie um JSON público (ex.: arquivo *raw* no GitHub ou um Gist):
+
+1. Crie um JSON público (ex.: arquivo _raw_ no GitHub ou um Gist):
    ```json
    {
      "revoked": ["ID-DA-MAQUINA"],

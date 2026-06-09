@@ -37,33 +37,56 @@ class WhatsAppBot {
     this.sock = null;
     this.status = 'disconnected'; // disconnected | connecting | qr | pairing | connected
     this.qr = null;
-    this.pairingCode = null;      // código de 8 dígitos (alternativa ao QR, p/ iPhone)
-    this._pairPhone = null;       // número a emparelhar por código (digits c/ DDI)
+    this.pairingCode = null; // código de 8 dígitos (alternativa ao QR, p/ iPhone)
+    this._pairPhone = null; // número a emparelhar por código (digits c/ DDI)
     this.lastError = null;
-    this._starting = false;       // trava só durante o setup assíncrono
+    this._starting = false; // trava só durante o setup assíncrono
     this._manualLogout = false;
     this._reconnectTimer = null;
-    this._reconnectAttempts = 0;  // p/ recuo progressivo (evita religar a cada 3s p/ sempre)
+    this._reconnectAttempts = 0; // p/ recuo progressivo (evita religar a cada 3s p/ sempre)
   }
 
-  getStatus() { return { status: this.status, qr: this.qr, pairingCode: this.pairingCode, error: this.lastError }; }
-  _emit() { try { this.onEvent(this.getStatus()); } catch (_) {} }
-  isPaired() { return fs.existsSync(path.join(this.authDir, 'creds.json')); }
+  getStatus() {
+    return {
+      status: this.status,
+      qr: this.qr,
+      pairingCode: this.pairingCode,
+      error: this.lastError
+    };
+  }
+  _emit() {
+    try {
+      this.onEvent(this.getStatus());
+    } catch (_) {}
+  }
+  isPaired() {
+    return fs.existsSync(path.join(this.authDir, 'creds.json'));
+  }
 
   _clearReconnect() {
-    if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
   }
 
   _teardown() {
     if (this.sock) {
-      try { this.sock.ev.removeAllListeners(); } catch (_) {}
-      try { this.sock.end(); } catch (_) {}
+      try {
+        this.sock.ev.removeAllListeners();
+      } catch (_) {}
+      try {
+        this.sock.end();
+      } catch (_) {}
     }
     this.sock = null;
   }
 
   async start() {
-    if (this.status === 'connected') { this._emit(); return; }
+    if (this.status === 'connected') {
+      this._emit();
+      return;
+    }
     if (this._starting) {
       // Setup anterior travado (ex.: timeout de rede) — libera para nova tentativa
       this._starting = false;
@@ -72,9 +95,11 @@ class WhatsAppBot {
     this._starting = true;
     this._manualLogout = false;
     this._clearReconnect();
-    this._teardown();                       // derruba socket anterior, se houver
+    this._teardown(); // derruba socket anterior, se houver
 
-    this.status = 'connecting'; this.qr = null; this._emit();
+    this.status = 'connecting';
+    this.qr = null;
+    this._emit();
 
     try {
       const B = await getBaileys();
@@ -101,25 +126,40 @@ class WhatsAppBot {
 
       sock.ev.on('creds.update', saveCreds);
       sock.ev.on('connection.update', (u) => {
-        if (this.sock !== mySock) return;   // ignora eventos de socket obsoleto
+        if (this.sock !== mySock) return; // ignora eventos de socket obsoleto
         const { connection, lastDisconnect, qr } = u;
         // Em modo "código de número" ignoramos o QR (senão a UI saltava p/ o QR).
-        if (qr && !this._pairPhone) { this.qr = qr; this.status = 'qr'; this._emit(); }
+        if (qr && !this._pairPhone) {
+          this.qr = qr;
+          this.status = 'qr';
+          this._emit();
+        }
         if (connection === 'open') {
-          this.status = 'connected'; this.qr = null;
-          this.pairingCode = null; this._pairPhone = null;
-          this._reconnectAttempts = 0; this._emit();
+          this.status = 'connected';
+          this.qr = null;
+          this.pairingCode = null;
+          this._pairPhone = null;
+          this._reconnectAttempts = 0;
+          this._emit();
         } else if (connection === 'close') {
-          const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
-            ? lastDisconnect.error.output.statusCode : null;
+          const code =
+            lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
+              ? lastDisconnect.error.output.statusCode
+              : null;
           const loggedOut = code === DisconnectReason.loggedOut;
           const errMsg = lastDisconnect && lastDisconnect.error && lastDisconnect.error.message;
-          if (errMsg) { this.lastError = `Conexão fechada: ${errMsg} (código ${code})`; console.error('[WhatsApp] close:', this.lastError); }
-          this.status = 'disconnected'; this.qr = null;
+          if (errMsg) {
+            this.lastError = `Conexão fechada: ${errMsg} (código ${code})`;
+            console.error('[WhatsApp] close:', this.lastError);
+          }
+          this.status = 'disconnected';
+          this.qr = null;
           this.sock = null;
           this._emit();
           if (loggedOut) {
-            try { fs.rmSync(this.authDir, { recursive: true, force: true }); } catch (_) {}
+            try {
+              fs.rmSync(this.authDir, { recursive: true, force: true });
+            } catch (_) {}
           } else if (!this._manualLogout) {
             this._clearReconnect();
             // Recuo progressivo: 3s, 6s, 12s… até ao máximo de 60s. Evita martelar
@@ -157,7 +197,9 @@ class WhatsAppBot {
       this._starting = false;
       this.lastError = e.message || String(e);
       console.error('[WhatsApp] start() threw:', e.message, e.stack);
-      this.status = 'disconnected'; this.qr = null; this._emit();
+      this.status = 'disconnected';
+      this.qr = null;
+      this._emit();
       throw e;
     }
   }
@@ -179,8 +221,12 @@ class WhatsAppBot {
     this._pairPhone = d;
     this.pairingCode = null;
     this._reconnectAttempts = 0;
-    try { await this.start(); return { ok: true }; }
-    catch (e) { return { ok: false, error: e.message || String(e) }; }
+    try {
+      await this.start();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
   }
 
   async sendText(number, text) {
@@ -201,17 +247,31 @@ class WhatsAppBot {
     this._clearReconnect();
     this._starting = false;
     const s = this.sock;
-    this.sock = null;                          // desliga antes (ignora eventos do antigo)
-    try { if (s) s.ev.removeAllListeners(); } catch (_) {}
-    try { if (s) await s.logout(); } catch (_) {}
-    try { if (s) s.end(); } catch (_) {}
-    try { fs.rmSync(this.authDir, { recursive: true, force: true }); } catch (_) {}
-    this.status = 'disconnected'; this.qr = null;
-    this.pairingCode = null; this._pairPhone = null; this._emit();
+    this.sock = null; // desliga antes (ignora eventos do antigo)
+    try {
+      if (s) s.ev.removeAllListeners();
+    } catch (_) {}
+    try {
+      if (s) await s.logout();
+    } catch (_) {}
+    try {
+      if (s) s.end();
+    } catch (_) {}
+    try {
+      fs.rmSync(this.authDir, { recursive: true, force: true });
+    } catch (_) {}
+    this.status = 'disconnected';
+    this.qr = null;
+    this.pairingCode = null;
+    this._pairPhone = null;
+    this._emit();
     return { ok: true };
   }
 
-  stop() { this._clearReconnect(); this._teardown(); }
+  stop() {
+    this._clearReconnect();
+    this._teardown();
+  }
 }
 
 module.exports = { WhatsAppBot };

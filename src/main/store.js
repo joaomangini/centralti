@@ -37,7 +37,7 @@ function defaultDb() {
       lowStockThreshold: 2,
       offlineAlert: true,
       snmpCommunity: 'public',
-      fornecedorWhats: '',     // WhatsApp da FG Copiadora (fornecedor de toner/manutenção)
+      fornecedorWhats: '', // WhatsApp da FG Copiadora (fornecedor de toner/manutenção)
       fornecedorNome: 'FG Copiadora'
     }
   };
@@ -70,7 +70,9 @@ class Store {
         const bak = this.file + '.corrupted-' + Date.now();
         fs.copyFileSync(this.file, bak);
         console.error('[store] banco corrompido, backup em', bak, err);
-      } catch (_) { /* ignore */ }
+      } catch (_) {
+        /* ignore */
+      }
     }
     return defaultDb();
   }
@@ -89,13 +91,23 @@ class Store {
     // Estratégia: tenta o rename atômico (com retries p/ locks transitórios);
     // se persistir, faz fallback p/ escrita direta no ficheiro final.
     let wroteTmp = false;
-    try { fs.writeFileSync(tmp, data, 'utf8'); wroteTmp = true; } catch (_) { /* tenta direto abaixo */ }
+    try {
+      fs.writeFileSync(tmp, data, 'utf8');
+      wroteTmp = true;
+    } catch (_) {
+      /* tenta direto abaixo */
+    }
 
     let lastErr = null;
     if (wroteTmp) {
       for (let i = 0; i < 6; i++) {
-        try { fs.renameSync(tmp, this.file); return this.db.meta.savedAt; }
-        catch (e) { lastErr = e; this._sleep(120); }
+        try {
+          fs.renameSync(tmp, this.file);
+          return this.db.meta.savedAt;
+        } catch (e) {
+          lastErr = e;
+          this._sleep(120);
+        }
       }
     }
 
@@ -105,16 +117,23 @@ class Store {
     for (let i = 0; i < 6; i++) {
       try {
         fs.writeFileSync(this.file, data, 'utf8');
-        try { if (wroteTmp) fs.unlinkSync(tmp); } catch (_) {}
+        try {
+          if (wroteTmp) fs.unlinkSync(tmp);
+        } catch (_) {}
         return this.db.meta.savedAt;
-      } catch (e) { lastErr = e; this._sleep(120); }
+      } catch (e) {
+        lastErr = e;
+        this._sleep(120);
+      }
     }
     throw lastErr || new Error('falha ao gravar dados');
   }
 
   /** Pausa síncrona curta (ms) para esperar que um lock transitório liberte. */
   _sleep(ms) {
-    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (_) {}
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    } catch (_) {}
   }
 
   getAll() {

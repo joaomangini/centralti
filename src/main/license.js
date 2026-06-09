@@ -43,27 +43,31 @@ function publicKeyObject() {
 }
 
 const b64urlToBuf = (s) => Buffer.from(String(s).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-const bufToB64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /* --------------------------- ID da máquina ---------------------------- */
 
 function rawHardwareId() {
   // Windows: MachineGuid do registro é estável por instalação do SO.
   try {
-    const out = execSync(
-      'reg query "HKLM\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid',
-      { encoding: 'utf8', windowsHide: true }
-    );
+    const out = execSync('reg query "HKLM\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', {
+      encoding: 'utf8',
+      windowsHide: true
+    });
     const m = out.match(/MachineGuid\s+REG_SZ\s+([\w-]+)/i);
     if (m) return m[1].trim();
-  } catch (_) { /* cai no fallback */ }
+  } catch (_) {
+    /* cai no fallback */
+  }
 
   // Fallback: hostname + 1ª MAC física.
   const nics = os.networkInterfaces();
   let mac = '';
   for (const k of Object.keys(nics)) {
     for (const n of nics[k] || []) {
-      if (!n.internal && n.mac && n.mac !== '00:00:00:00:00:00') { mac = n.mac; break; }
+      if (!n.internal && n.mac && n.mac !== '00:00:00:00:00:00') {
+        mac = n.mac;
+        break;
+      }
     }
     if (mac) break;
   }
@@ -74,9 +78,11 @@ let _machineId = null;
 /** ID curto e estável desta máquina, no formato XXXX-XXXX-XXXX-XXXX. */
 function getMachineId() {
   if (_machineId) return _machineId;
-  const h = crypto.createHash('sha256')
+  const h = crypto
+    .createHash('sha256')
     .update('CentralTI-v1|' + rawHardwareId())
-    .digest('hex').toUpperCase();
+    .digest('hex')
+    .toUpperCase();
   _machineId = h.slice(0, 16).replace(/(.{4})(?=.)/g, '$1-');
   return _machineId;
 }
@@ -84,7 +90,9 @@ function getMachineId() {
 /* ----------------------- verificação do token ------------------------ */
 
 function decodeToken(token) {
-  const parts = String(token || '').trim().split('.');
+  const parts = String(token || '')
+    .trim()
+    .split('.');
   if (parts.length !== 2) throw new Error('formato');
   const payloadBuf = b64urlToBuf(parts[0]);
   const sigBuf = b64urlToBuf(parts[1]);
@@ -95,12 +103,18 @@ function decodeToken(token) {
 /** Verifica assinatura + máquina + expiração. Não acessa a internet. */
 function verifyTokenOffline(token) {
   let dec;
-  try { dec = decodeToken(token); }
-  catch (_) { return { valid: false, reason: 'Chave de licença inválida (formato).' }; }
+  try {
+    dec = decodeToken(token);
+  } catch (_) {
+    return { valid: false, reason: 'Chave de licença inválida (formato).' };
+  }
 
   let ok = false;
-  try { ok = crypto.verify(null, dec.payloadBuf, publicKeyObject(), dec.sigBuf); }
-  catch (_) { ok = false; }
+  try {
+    ok = crypto.verify(null, dec.payloadBuf, publicKeyObject(), dec.sigBuf);
+  } catch (_) {
+    ok = false;
+  }
   if (!ok) return { valid: false, reason: 'Chave inválida (assinatura não confere).' };
 
   const p = dec.payload;
@@ -110,7 +124,12 @@ function verifyTokenOffline(token) {
   if (p.exp) {
     const exp = new Date(p.exp + 'T23:59:59');
     if (Date.now() > exp.getTime()) {
-      return { valid: false, reason: 'Licença expirada em ' + p.exp + '.', payload: p, expired: true };
+      return {
+        valid: false,
+        reason: 'Licença expirada em ' + p.exp + '.',
+        payload: p,
+        expired: true
+      };
     }
   }
   return { valid: true, payload: p };
@@ -121,13 +140,27 @@ function verifyTokenOffline(token) {
 function fetchJson(url, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     let mod;
-    try { mod = url.startsWith('https') ? require('https') : require('http'); }
-    catch (e) { return reject(e); }
+    try {
+      mod = url.startsWith('https') ? require('https') : require('http');
+    } catch (e) {
+      return reject(e);
+    }
     const req = mod.get(url, { timeout: timeoutMs }, (res) => {
-      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error('HTTP ' + res.statusCode));
+      }
       let data = '';
-      res.on('data', (c) => { data += c; });
-      res.on('end', () => { try { resolve(JSON.parse(data)); } catch (e) { reject(e); } });
+      res.on('data', (c) => {
+        data += c;
+      });
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(data));
+        } catch (e) {
+          reject(e);
+        }
+      });
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
     req.on('error', reject);
@@ -152,14 +185,21 @@ async function checkRevocation(machineId) {
 const licensePath = (dir) => path.join(dir, 'license.key');
 
 function readSavedLicense(dir) {
-  try { return fs.readFileSync(licensePath(dir), 'utf8').trim(); }
-  catch (_) { return null; }
+  try {
+    return fs.readFileSync(licensePath(dir), 'utf8').trim();
+  } catch (_) {
+    return null;
+  }
 }
 function saveLicense(dir, token) {
   fs.writeFileSync(licensePath(dir), String(token).trim(), 'utf8');
 }
 function clearLicense(dir) {
-  try { fs.unlinkSync(licensePath(dir)); } catch (_) { /* ok */ }
+  try {
+    fs.unlinkSync(licensePath(dir));
+  } catch (_) {
+    /* ok */
+  }
 }
 
 /* ------------------------- avaliação completa ------------------------- */
@@ -178,7 +218,12 @@ async function evaluate(dir) {
 
   const rev = await checkRevocation(machineId);
   if (rev.revoked) {
-    return { status: 'revoked', reason: rev.message || 'Licença bloqueada pelo fornecedor.', payload: off.payload, machineId };
+    return {
+      status: 'revoked',
+      reason: rev.message || 'Licença bloqueada pelo fornecedor.',
+      payload: off.payload,
+      machineId
+    };
   }
   return { status: 'ok', payload: off.payload, machineId, online: rev.ok };
 }

@@ -19,8 +19,8 @@ Para a máquina aparecer como **online**:
 netsh advfirewall firewall add rule name="ICMP Allow" protocol=icmpv4:8,any dir=in action=allow
 ```
 
-Por GPO: *Configuração do Computador → Políticas → Configurações do Windows →
-Segurança → Firewall do Windows → Regras de Entrada* → permitir
+Por GPO: _Configuração do Computador → Políticas → Configurações do Windows →
+Segurança → Firewall do Windows → Regras de Entrada_ → permitir
 **"Compartilhamento de Arquivos e Impressoras (Solicitação de Eco - ICMPv4-In)"**.
 
 ---
@@ -49,9 +49,11 @@ netsh advfirewall firewall set rule group="Instrumentação de Gerenciamento do 
 > **não** é preciso habilitar/configurar WinRM.
 
 **Teste rápido** (de outra máquina, como admin):
+
 ```powershell
 Get-CimInstance -ComputerName NOME_DA_MAQUINA Win32_OperatingSystem -SessionOption (New-CimSessionOption -Protocol Dcom)
 ```
+
 Se retornar dados, a telemetria do CentralTI vai funcionar.
 
 ---
@@ -80,13 +82,15 @@ A tela ao vivo precisa de um **servidor VNC** rodando na máquina-alvo. O
 CentralTI é o **cliente** (visualizador) — ele não instala servidor.
 
 ### Opções de servidor VNC (Windows)
-| Servidor | Observação |
-|---|---|
-| **TightVNC** | Grátis, leve, popular. Servidor + senha. |
+
+| Servidor     | Observação                                          |
+| ------------ | --------------------------------------------------- |
+| **TightVNC** | Grátis, leve, popular. Servidor + senha.            |
 | **UltraVNC** | Grátis, recursos extras (transferência de arquivo). |
-| **TigerVNC** | Grátis, open source. |
+| **TigerVNC** | Grátis, open source.                                |
 
 ### Configuração típica
+
 1. Instale o servidor VNC na máquina-alvo.
 2. Defina uma **senha de VNC** (de preferência a mesma padrão para a frota,
    para facilitar; ou cadastre individual no CentralTI).
@@ -101,8 +105,9 @@ CentralTI é o **cliente** (visualizador) — ele não instala servidor.
 > Se não preencher, o app pede a senha na hora de conectar.
 
 ### Para apenas VER (sem controlar)
+
 Alguns servidores permitem modo somente-visualização. Se quiser só acompanhar a
-tela sem mexer, configure o servidor como *view-only* — útil para um painel de
+tela sem mexer, configure o servidor como _view-only_ — útil para um painel de
 acompanhamento.
 
 ---

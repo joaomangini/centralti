@@ -19,7 +19,9 @@ const path = require('path');
 
 const privPath = path.join(__dirname, 'private-key.pem');
 if (fs.existsSync(privPath) && !process.argv.includes('--force')) {
-  console.error('Já existe tools/private-key.pem. Use --force para sobrescrever (invalida licenças emitidas).');
+  console.error(
+    'Já existe tools/private-key.pem. Use --force para sobrescrever (invalida licenças emitidas).'
+  );
   process.exit(1);
 }
 

@@ -51,9 +51,18 @@ class VncBridge {
 
   _onConnection(ws, req) {
     let token = null;
-    try { token = new URL(req.url, 'http://127.0.0.1').searchParams.get('token'); } catch (_) { /* */ }
+    try {
+      token = new URL(req.url, 'http://127.0.0.1').searchParams.get('token');
+    } catch (_) {
+      /* */
+    }
     const sess = token && this.sessions.get(token);
-    if (!sess) { try { ws.close(); } catch (_) {} return; }
+    if (!sess) {
+      try {
+        ws.close();
+      } catch (_) {}
+      return;
+    }
     this.sessions.delete(token); // uso único
 
     const tcp = net.connect(sess.port, sess.host);
@@ -61,23 +70,41 @@ class VncBridge {
     const closeAll = () => {
       if (!open) return;
       open = false;
-      try { tcp.destroy(); } catch (_) {}
-      try { ws.close(); } catch (_) {}
+      try {
+        tcp.destroy();
+      } catch (_) {}
+      try {
+        ws.close();
+      } catch (_) {}
     };
 
-    tcp.on('data', (d) => { if (ws.readyState === ws.OPEN) ws.send(d); });
+    tcp.on('data', (d) => {
+      if (ws.readyState === ws.OPEN) ws.send(d);
+    });
     tcp.on('close', closeAll);
     tcp.on('error', closeAll);
 
-    ws.on('message', (data) => { if (!tcp.destroyed) tcp.write(data); });
+    ws.on('message', (data) => {
+      if (!tcp.destroyed) tcp.write(data);
+    });
     ws.on('close', closeAll);
     ws.on('error', closeAll);
   }
 
   stop() {
     this.sessions.clear();
-    if (this.wss) { try { this.wss.close(); } catch (_) {} this.wss = null; }
-    if (this.server) { try { this.server.close(); } catch (_) {} this.server = null; }
+    if (this.wss) {
+      try {
+        this.wss.close();
+      } catch (_) {}
+      this.wss = null;
+    }
+    if (this.server) {
+      try {
+        this.server.close();
+      } catch (_) {}
+      this.server = null;
+    }
     this.port = null;
   }
 }

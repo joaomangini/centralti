@@ -3,7 +3,7 @@
 const { spawn } = require('child_process');
 
 const PING_TIMEOUT_MS = 2000;
-const WMI_TIMEOUT_MS  = 10000;
+const WMI_TIMEOUT_MS = 10000;
 const WMI_CONCURRENCY = 4;
 
 function pingHost(host) {
@@ -12,13 +12,15 @@ function pingHost(host) {
       windowsHide: true
     });
     let out = '';
-    proc.stdout.on('data', (d) => { out += d.toString(); });
+    proc.stdout.on('data', (d) => {
+      out += d.toString();
+    });
     proc.on('close', (code) => {
       // Robusto p/ IPv4 e IPv6 (respostas IPv6 não trazem "TTL=") e para saída
       // localizada pt-BR/en: considera vivo só com tempo de resposta e sem
       // mensagem de "inacessível/timeout".
       const reply = /(?:tempo|time)\s*[=<]\s*(\d+)\s*ms/i.exec(out);
-      const bad   = /(inacess|unreachable|esgotad|timed out|expir)/i.test(out);
+      const bad = /(inacess|unreachable|esgotad|timed out|expir)/i.test(out);
       const alive = code === 0 && !!reply && !bad;
       resolve({ alive, latency: alive ? parseInt(reply[1], 10) : null });
     });
@@ -60,28 +62,46 @@ function wmiQuery(host) {
   ].join('');
 
   return new Promise((resolve, reject) => {
-    const proc = spawn('powershell', [
-      '-NonInteractive', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd
-    ], { windowsHide: true });
+    const proc = spawn(
+      'powershell',
+      ['-NonInteractive', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
+      { windowsHide: true }
+    );
     let out = '';
-    proc.stdout.on('data', (d) => { out += d.toString(); });
-    const timer = setTimeout(() => { proc.kill(); reject(new Error('timeout')); }, WMI_TIMEOUT_MS);
+    proc.stdout.on('data', (d) => {
+      out += d.toString();
+    });
+    const timer = setTimeout(() => {
+      proc.kill();
+      reject(new Error('timeout'));
+    }, WMI_TIMEOUT_MS);
     proc.on('close', (code) => {
       clearTimeout(timer);
       if (code !== 0) return reject(new Error('wmi-error'));
-      try { resolve(JSON.parse(out.trim())); }
-      catch { reject(new Error('wmi-parse')); }
+      try {
+        resolve(JSON.parse(out.trim()));
+      } catch {
+        reject(new Error('wmi-parse'));
+      }
     });
-    proc.on('error', (e) => { clearTimeout(timer); reject(e); });
+    proc.on('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
   });
 }
 
 class Semaphore {
-  constructor(n) { this._n = n; this._q = []; }
+  constructor(n) {
+    this._n = n;
+    this._q = [];
+  }
   acquire() {
     return new Promise((res) => {
-      if (this._n > 0) { this._n--; res(); }
-      else this._q.push(res);
+      if (this._n > 0) {
+        this._n--;
+        res();
+      } else this._q.push(res);
     });
   }
   release() {
@@ -92,13 +112,13 @@ class Semaphore {
 
 class Monitor {
   constructor(store, onUpdate) {
-    this.store    = store;
+    this.store = store;
     this.onUpdate = onUpdate;
-    this.state    = {};
-    this._timer   = null;
+    this.state = {};
+    this._timer = null;
     this._running = false;
     this._ticking = false;
-    this._sem     = new Semaphore(WMI_CONCURRENCY);
+    this._sem = new Semaphore(WMI_CONCURRENCY);
   }
 
   start() {
@@ -109,16 +129,24 @@ class Monitor {
 
   stop() {
     this._running = false;
-    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    if (this._timer) {
+      clearTimeout(this._timer);
+      this._timer = null;
+    }
   }
 
   async refresh() {
     if (this._ticking) return;
-    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    if (this._timer) {
+      clearTimeout(this._timer);
+      this._timer = null;
+    }
     await this._tick();
   }
 
-  getAll() { return this.state; }
+  getAll() {
+    return this.state;
+  }
 
   _schedule(ms) {
     this._timer = setTimeout(() => this._tick(), ms);
@@ -144,12 +172,12 @@ class Monitor {
 
   async _checkDevice(device) {
     const prev = this.state[device.id] || {};
-    const now  = new Date().toISOString();
-    let entry  = { ...prev, id: device.id, nome: device.nome, host: device.host, lastCheck: now };
+    const now = new Date().toISOString();
+    const entry = { ...prev, id: device.id, nome: device.nome, host: device.host, lastCheck: now };
 
     try {
       const { alive, latency } = await pingHost(device.host);
-      entry.online  = alive;
+      entry.online = alive;
       entry.latency = latency;
       this.state[device.id] = entry; // status já visível no ping (não espera o WMI)
 
@@ -157,38 +185,44 @@ class Monitor {
         entry.lastSeen = now;
         await this._sem.acquire();
         try {
-          const w     = await wmiQuery(device.host);
-          entry.cpu      = w.cpu    ?? null;
-          entry.ram      = w.ram    ?? null;
-          entry.disk     = w.disk   ?? null;
-          entry.diskFree = w.dfGB   ?? null;
-          entry.diskTotal= w.dtGB   ?? null;
-          entry.user     = w.usr    ?? null;
-          entry.model    = w.model  ?? null;
-          entry.vendor   = w.vendor ?? null;
-          entry.serial   = w.serial ?? null;
-          entry.boot     = w.boot   ?? null;
-          entry.osname   = w.osname ?? null;
-          entry.osver    = w.osver  ?? null;
-          entry.ip       = w.ip     ?? null;
-          entry.mac      = w.mac    ?? null;
-          entry.wmiErr   = null;
+          const w = await wmiQuery(device.host);
+          entry.cpu = w.cpu ?? null;
+          entry.ram = w.ram ?? null;
+          entry.disk = w.disk ?? null;
+          entry.diskFree = w.dfGB ?? null;
+          entry.diskTotal = w.dtGB ?? null;
+          entry.user = w.usr ?? null;
+          entry.model = w.model ?? null;
+          entry.vendor = w.vendor ?? null;
+          entry.serial = w.serial ?? null;
+          entry.boot = w.boot ?? null;
+          entry.osname = w.osname ?? null;
+          entry.osver = w.osver ?? null;
+          entry.ip = w.ip ?? null;
+          entry.mac = w.mac ?? null;
+          entry.wmiErr = null;
         } catch (e) {
           entry.wmiErr = e.message;
-          const age = prev.lastCheck
-            ? Date.now() - new Date(prev.lastCheck).getTime()
-            : Infinity;
-          if (age > 300000) { entry.cpu = null; entry.ram = null; entry.disk = null; }
+          const age = prev.lastCheck ? Date.now() - new Date(prev.lastCheck).getTime() : Infinity;
+          if (age > 300000) {
+            entry.cpu = null;
+            entry.ram = null;
+            entry.disk = null;
+          }
         } finally {
           this._sem.release();
         }
       } else {
-        entry.cpu = null; entry.ram = null; entry.disk = null;
+        entry.cpu = null;
+        entry.ram = null;
+        entry.disk = null;
       }
     } catch {
-      entry.online  = false;
+      entry.online = false;
       entry.latency = null;
-      entry.cpu = null; entry.ram = null; entry.disk = null;
+      entry.cpu = null;
+      entry.ram = null;
+      entry.disk = null;
     }
 
     this.state[device.id] = entry;

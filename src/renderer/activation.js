@@ -5,7 +5,10 @@ const $ = (id) => document.getElementById(id);
 function showState(lic) {
   const box = $('state');
   box.className = 'state';
-  if (!lic) { box.textContent = 'Informe a chave de licença para ativar.'; return; }
+  if (!lic) {
+    box.textContent = 'Informe a chave de licença para ativar.';
+    return;
+  }
   switch (lic.status) {
     case 'unlicensed':
       box.textContent = 'Este computador ainda não tem uma licença ativa.';
@@ -33,11 +36,16 @@ async function init() {
 
   // Estado inicial enviado pelo processo principal (ou consultado).
   window.api.license.onState((lic) => showState(lic));
-  try { showState(await window.api.license.get()); } catch (_) {}
+  try {
+    showState(await window.api.license.get());
+  } catch (_) {}
 
   $('copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(mid); $('copy').textContent = 'Copiado!'; setTimeout(() => ($('copy').textContent = 'Copiar'), 1500); }
-    catch (_) {}
+    try {
+      await navigator.clipboard.writeText(mid);
+      $('copy').textContent = 'Copiado!';
+      setTimeout(() => ($('copy').textContent = 'Copiar'), 1500);
+    } catch (_) {}
   });
 
   $('activate').addEventListener('click', activate);
@@ -47,7 +55,11 @@ async function activate() {
   const key = $('key').value.trim();
   const msg = $('msg');
   msg.className = 'msg';
-  if (!key) { msg.classList.add('err'); msg.textContent = 'Cole a chave de licença.'; return; }
+  if (!key) {
+    msg.classList.add('err');
+    msg.textContent = 'Cole a chave de licença.';
+    return;
+  }
 
   $('activate').disabled = true;
   msg.textContent = 'Validando…';

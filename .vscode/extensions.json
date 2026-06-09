@@ -1,0 +1,15 @@
+{
+  "recommendations": [
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "usernamehw.errorlens",
+    "streetsidesoftware.code-spell-checker",
+    "streetsidesoftware.code-spell-checker-portuguese-brazilian",
+    "christian-kohler.npm-intellisense",
+    "christian-kohler.path-intellisense",
+    "qwtel.sqlite-viewer",
+    "mikestead.dotenv",
+    "gruntfuggly.todo-tree",
+    "eamodio.gitlens"
+  ]
+}
