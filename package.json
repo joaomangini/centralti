@@ -1,6 +1,6 @@
 {
   "name": "centralti",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CentralTI - Plataforma unificada de inventário e monitoramento de TI hospitalar",
   "main": "main.js",
   "author": "joaomangini",

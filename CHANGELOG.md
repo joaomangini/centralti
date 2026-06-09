@@ -3,6 +3,22 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.2.0] — 2026-06-09
+
+### Adicionado
+
+- **Captura de tela no monitoramento**: opção "Capturar tela" no menu de botão
+  direito dos cards. Tira um PNG em resolução cheia do canvas VNC (silencioso,
+  o usuário remoto não percebe) e salva em `Imagens/CentralTI/Capturas`.
+- **Descrição nos chamados**: os pedidos de manutenção e troca de toner passam a
+  guardar a descrição do problema (ou o toner trocado), exibida numa nova coluna
+  "Descrição" na aba Relatórios → Chamados e na planilha Excel exportada.
+
+### Manutenção
+
+- Ferramental de qualidade de código: ESLint 9 + Prettier, config do VS Code e
+  normalização de quebras de linha (LF) via `.gitattributes`.
+
 ## [0.1.0] — 2026-05-31
 
 Primeira versão completa. Unifica o inventário (antigo _Controle de Toner_) e o
