@@ -74,7 +74,7 @@ function generateChamadosXlsx(history) {
   const tipoTxt = (k) =>
     k === 'toner' ? 'Troca de toner' : k === 'reparo' ? 'Manutenção' : 'Chamado';
 
-  const rows = [['Data', 'Hora', 'Tipo', 'Impressora', 'Setor']];
+  const rows = [['Data', 'Hora', 'Tipo', 'Impressora', 'Setor', 'Descrição']];
   chamados
     .slice()
     .sort((a, b) => (b.ts || '').localeCompare(a.ts || ''))
@@ -85,7 +85,8 @@ function generateChamadosXlsx(history) {
         d ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '',
         tipoTxt(h.kind),
         h.alvo || '',
-        h.setor || ''
+        h.setor || '',
+        h.descricao || ''
       ]);
     });
 

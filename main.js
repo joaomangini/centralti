@@ -309,6 +309,28 @@ function registerIpc() {
     fs.writeFileSync(filePath, buf);
     return { ok: true, path: filePath };
   });
+  // Captura de tela: recebe um PNG (dataURL) vindo do canvas VNC no renderer e
+  // grava na pasta de Imagens do operador. Silencioso: o VNC é viewOnly, então
+  // o usuário da máquina remota não percebe nada.
+  ipcMain.handle('capture:save', async (_e, deviceName, dataUrl) => {
+    try {
+      const m = /^data:image\/png;base64,(.+)$/.exec(dataUrl || '');
+      if (!m) return { ok: false, error: 'Imagem inválida' };
+      const buf = Buffer.from(m[1], 'base64');
+      const dir = path.join(app.getPath('pictures'), 'CentralTI', 'Capturas');
+      fs.mkdirSync(dir, { recursive: true });
+      const safe =
+        String(deviceName || 'tela')
+          .replace(/[^\w.\- ]+/g, '_')
+          .trim() || 'tela';
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const file = path.join(dir, `${safe}_${ts}.png`);
+      fs.writeFileSync(file, buf);
+      return { ok: true, path: file };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
 
   ipcMain.handle('qr:generate', async (_e, text, width) => {
     return reports.generateQr(text, width);

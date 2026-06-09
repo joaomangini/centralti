@@ -846,12 +846,17 @@ async function confirmAndSend(text, titulo, meta = {}) {
       // Persiste se houve descarte e/ou nova baixa.
       if (descartou || idx >= 0) await saveCol('toners');
     }
+    const descricao =
+      meta.kind === 'reparo'
+        ? meta.descricao || ''
+        : 'Toner: ' + (tonerDescontado || (meta.device && meta.device.tonerModelo) || '—');
     addHistory({
       tipo: 'Chamado',
       kind: meta.kind || '',
       alvo: meta.device ? meta.device.nome : titulo || 'Pedido',
       setor: meta.device ? meta.device.setor || '' : '',
       titulo: titulo || 'Pedido',
+      descricao,
       toner: tonerDescontado || undefined
     });
     // Re-renderiza a vista atual p/ atualizar já os contadores (toner/chamados)
@@ -988,7 +993,7 @@ function promptRepair(device) {
           printerInfoLines(device) +
           `\n\n⚠️ Problema: ${data.problema}`,
         'Solicitar reparo',
-        { kind: 'reparo', device }
+        { kind: 'reparo', device, descricao: data.problema }
       );
     }
   });
@@ -1466,6 +1471,29 @@ function stopAllLive() {
   Mon.live.clear();
 }
 
+// Captura a tela ao vivo do card (canvas VNC em resolução cheia) e salva no PC.
+function captureScreen(device, card) {
+  const canvas = card && card.querySelector('.mon-live canvas');
+  if (!canvas || !canvas.width) {
+    alert('A tela ainda não conectou. Espere a imagem aparecer e tente de novo.');
+    return;
+  }
+  let dataUrl;
+  try {
+    dataUrl = canvas.toDataURL('image/png');
+  } catch (_) {
+    alert('Não foi possível capturar esta tela.');
+    return;
+  }
+  window.api.capture
+    .save(device.nome || device.host || 'tela', dataUrl)
+    .then((res) => {
+      if (res && res.ok) flashSaved('Captura salva');
+      else alert('Falha ao salvar a captura: ' + ((res && res.error) || 'erro'));
+    })
+    .catch((e) => alert('Falha ao salvar a captura: ' + (e.message || 'erro')));
+}
+
 /* --------------------- menu de contexto + ações --------------------- */
 
 function closeCtxMenu() {
@@ -1473,7 +1501,7 @@ function closeCtxMenu() {
   if (m) m.remove();
 }
 
-function showCardMenu(x, y, device, _card) {
+function showCardMenu(x, y, device, card) {
   closeCtxMenu();
   const entry = Mon.state[device.id];
   const menu = el('div', { class: 'ctx-menu' });
@@ -1511,6 +1539,13 @@ function showCardMenu(x, y, device, _card) {
       'Ver tela completa',
       '<path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/>',
       () => openVncViewer(device)
+    )
+  );
+  menu.appendChild(
+    item(
+      'Capturar tela',
+      '<path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8a3 3 0 100 6 3 3 0 000-6z"/>',
+      () => captureScreen(device, card)
     )
   );
   menu.appendChild(
@@ -2139,7 +2174,7 @@ function renderRelChamados(root) {
   }
   const tbl = el('table', { class: 'tbl' });
   tbl.innerHTML =
-    '<thead><tr><th>Data</th><th>Tipo</th><th>Impressora</th><th>Setor</th></tr></thead>';
+    '<thead><tr><th>Data</th><th>Tipo</th><th>Impressora</th><th>Setor</th><th>Descrição</th></tr></thead>';
   const tb = el('tbody');
   chamados.forEach((h) => {
     const d = h.ts ? new Date(h.ts) : null;
@@ -2158,7 +2193,7 @@ function renderRelChamados(root) {
         : h.kind === 'reparo'
           ? '<span class="badge ok">Manutenção</span>'
           : esc(h.titulo || 'Chamado');
-    tb.innerHTML += `<tr><td>${esc(data)}</td><td>${tipo}</td><td><strong>${esc(h.alvo || '—')}</strong></td><td>${esc(h.setor) || '—'}</td></tr>`;
+    tb.innerHTML += `<tr><td>${esc(data)}</td><td>${tipo}</td><td><strong>${esc(h.alvo || '—')}</strong></td><td>${esc(h.setor) || '—'}</td><td>${esc(h.descricao || '—')}</td></tr>`;
   });
   tbl.appendChild(tb);
   panel.appendChild(tbl);
