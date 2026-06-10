@@ -3,6 +3,24 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.2.2] — 2026-06-10
+
+### Corrigido
+
+- **WhatsApp não iniciava no app instalado** (`Cannot find module 'pino-std-serializers'`).
+  Havia duas versões do `pino` (a nossa v10 e a v9 do Baileys), o que confundia o
+  empacotador e deixava um módulo de fora. Alinhamos o `pino` para `^9.6` (mesma
+  versão do Baileys) → uma única cópia, sem conflito.
+
+## [0.2.1] — 2026-06-10
+
+### Alterado
+
+- **Rotação da chave de licenciamento**: novo par de chaves Ed25519 (a chave
+  privada anterior foi perdida). A chave pública embutida foi atualizada. Builds
+  a partir desta versão só aceitam licenças emitidas com a nova chave privada.
+  Instalações antigas em operação seguem funcionando com a licença que já têm.
+
 ## [0.2.0] — 2026-06-09
 
 ### Adicionado

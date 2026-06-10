@@ -1,6 +1,6 @@
 {
   "name": "centralti",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "CentralTI - Plataforma unificada de inventário e monitoramento de TI hospitalar",
   "main": "main.js",
   "author": "joaomangini",
@@ -28,7 +28,7 @@
     "@novnc/novnc": "^1.7.0",
     "@whiskeysockets/baileys": "^7.0.0-rc13",
     "net-snmp": "^3.26.3",
-    "pino": "^10.3.1",
+    "pino": "^9.6.0",
     "qrcode": "^1.5.4",
     "ws": "^8.21.0",
     "xlsx": "^0.18.5"

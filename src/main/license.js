@@ -25,7 +25,7 @@ const { execSync } = require('child_process');
 
 // Chave PÚBLICA de verificação (SPKI, base64). Gerada por tools/genkeys.js.
 // A chave PRIVADA correspondente fica só com o vendedor.
-const PUBLIC_KEY_B64 = 'MCowBQYDK2VwAyEA8C+mQo5UiWrQlVx3lCdzbgOMWhrHPc3xGSaxqofgS+g=';
+const PUBLIC_KEY_B64 = 'MCowBQYDK2VwAyEAPLwtTvG8xzgd2KMbPEOVmPA2u1VvGec3lj//65BoXUw=';
 
 // Lista de revogação: um JSON acessível por HTTPS que VOCÊ controla.
 // Formato: { "revoked": ["ID-DA-MAQUINA", ...], "messages": { "ID": "motivo" } }
