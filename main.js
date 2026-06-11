@@ -464,12 +464,15 @@ function registerIpc() {
   // Captura de tela: recebe um PNG (dataURL) vindo do canvas VNC no renderer e
   // grava na pasta de Imagens do operador. Silencioso: o VNC é viewOnly, então
   // o usuário da máquina remota não percebe nada.
+  // Pasta onde as capturas são gravadas (pasta de Imagens do operador).
+  const capturasDir = () => path.join(app.getPath('pictures'), 'CentralTI', 'Capturas');
+
   ipcMain.handle('capture:save', async (_e, deviceName, dataUrl) => {
     try {
       const m = /^data:image\/png;base64,(.+)$/.exec(dataUrl || '');
       if (!m) return { ok: false, error: 'Imagem inválida' };
       const buf = Buffer.from(m[1], 'base64');
-      const dir = path.join(app.getPath('pictures'), 'CentralTI', 'Capturas');
+      const dir = capturasDir();
       fs.mkdirSync(dir, { recursive: true });
       const safe =
         String(deviceName || 'tela')
@@ -478,7 +481,34 @@ function registerIpc() {
       const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const file = path.join(dir, `${safe}_${ts}.png`);
       fs.writeFileSync(file, buf);
-      return { ok: true, path: file };
+      return { ok: true, path: file, dir };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  // Abre o Explorer com a captura recém-salva já selecionada.
+  // Por segurança, só aceita arquivos dentro da pasta de capturas.
+  ipcMain.handle('capture:showFile', async (_e, file) => {
+    try {
+      const real = path.resolve(String(file || ''));
+      if (!real.startsWith(capturasDir() + path.sep) || !fs.existsSync(real)) {
+        return { ok: false, error: 'Arquivo não encontrado' };
+      }
+      shell.showItemInFolder(real);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  // Abre a pasta de capturas no Explorer (cria se ainda não existir).
+  ipcMain.handle('capture:openFolder', async () => {
+    try {
+      const dir = capturasDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const err = await shell.openPath(dir);
+      return err ? { ok: false, error: err } : { ok: true, path: dir };
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -1004,6 +1034,7 @@ async function runShoot() {
     ['inventario-impressora', 'Inv.seg="impressora"; navigate("inventario")', 900],
     ['inventario-toner', 'Inv.seg="toner"; navigate("inventario")', 900],
     ['monitoramento', 'Mon.openGroup="Recepção"; navigate("monitoramento")', 3500],
+    ['problemas', 'navigate("problemas")', 1500],
     ['relatorios-chamados', 'Rel.seg="chamados"; navigate("relatorios")', 1200],
     ['relatorios-consumo', 'Rel.seg="consumo"; navigate("relatorios")', 1300],
     ['relatorios-etiquetas', 'Rel.seg="etiquetas"; navigate("relatorios")', 2200],

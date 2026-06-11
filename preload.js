@@ -62,7 +62,9 @@ contextBridge.exposeInMainWorld('api', {
 
   // Captura de tela: grava no PC do operador o PNG tirado do canvas VNC.
   capture: {
-    save: (deviceName, dataUrl) => ipcRenderer.invoke('capture:save', deviceName, dataUrl)
+    save: (deviceName, dataUrl) => ipcRenderer.invoke('capture:save', deviceName, dataUrl),
+    showFile: (file) => ipcRenderer.invoke('capture:showFile', file),
+    openFolder: () => ipcRenderer.invoke('capture:openFolder')
   },
 
   // Ações remotas (reiniciar/desligar/abortar/mensagem)

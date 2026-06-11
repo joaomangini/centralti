@@ -15,6 +15,7 @@ const TITLES = {
   dashboard: 'Dashboard',
   inventario: 'Inventário',
   monitoramento: 'Monitoramento',
+  problemas: 'Problemas',
   relatorios: 'Relatórios',
   whatsapp: 'WhatsApp',
   config: 'Configurações'
@@ -34,11 +35,14 @@ const el = (tag, attrs = {}, html = '') => {
   return n;
 };
 
-function flashSaved(msg = 'Salvo') {
+function flashSaved(msg = 'Salvo', extra = {}) {
   const hint = $('#savedHint');
   hint.textContent = '✓ ' + msg;
+  hint.classList.toggle('clickable', !!extra.onClick);
+  hint.onclick = extra.onClick || null;
   hint.classList.add('show');
-  setTimeout(() => hint.classList.remove('show'), 1400);
+  clearTimeout(flashSaved._t);
+  flashSaved._t = setTimeout(() => hint.classList.remove('show'), extra.ms || 1400);
 }
 
 function uid() {
@@ -203,7 +207,7 @@ async function boot() {
   // Configurações/WhatsApp (perderia foco/estado de digitação).
   window.api.onDbChanged((db) => {
     State.db = db;
-    const calm = ['dashboard', 'inventario', 'relatorios'].includes(State.view);
+    const calm = ['dashboard', 'inventario', 'problemas', 'relatorios'].includes(State.view);
     if (calm && !document.querySelector('.modal-backdrop')) navigate(State.view);
   });
 
@@ -238,6 +242,7 @@ function navigate(view) {
       dashboard: renderDashboard,
       inventario: renderInventario,
       monitoramento: renderMonitoramento,
+      problemas: renderProblemas,
       relatorios: renderRelatorios,
       whatsapp: renderWhatsapp,
       config: renderConfig
@@ -1551,8 +1556,15 @@ function captureScreen(device, card) {
   window.api.capture
     .save(device.nome || device.host || 'tela', dataUrl)
     .then((res) => {
-      if (res && res.ok) flashSaved('Captura salva');
-      else alert('Falha ao salvar a captura: ' + ((res && res.error) || 'erro'));
+      if (res && res.ok) {
+        const where = res.dir
+          ? '…\\' + res.dir.split(/[\\/]/).slice(-2).join('\\')
+          : 'Imagens\\CentralTI\\Capturas';
+        flashSaved('Captura salva em ' + where + ' — clique para ver', {
+          ms: 6000,
+          onClick: () => window.api.capture.showFile(res.path)
+        });
+      } else alert('Falha ao salvar a captura: ' + ((res && res.error) || 'erro'));
     })
     .catch((e) => alert('Falha ao salvar a captura: ' + (e.message || 'erro')));
 }
@@ -1609,6 +1621,16 @@ function showCardMenu(x, y, device, card) {
       'Capturar tela',
       '<path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8a3 3 0 100 6 3 3 0 000-6z"/>',
       () => captureScreen(device, card)
+    )
+  );
+  menu.appendChild(
+    item(
+      'Abrir pasta de capturas',
+      '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>',
+      () =>
+        window.api.capture.openFolder().then((r) => {
+          if (r && !r.ok) alert('Não foi possível abrir a pasta: ' + (r.error || 'erro'));
+        })
     )
   );
   menu.appendChild(
@@ -2149,6 +2171,178 @@ function renderMonitoramento(root) {
     Mon._listener = null;
     Mon._timer = null;
   };
+}
+
+/* ----------------------------- Problemas ----------------------------- */
+
+// Reúne num só lugar os mesmos problemas que disparam os avisos do canto da
+// tela (notificações do Windows): máquina offline, disco quase cheio,
+// memória alta e toner baixo — assim dá para varrer tudo de uma vez e agir
+// antes de virar chamado.
+function collectProblems() {
+  const s = State.settings || {};
+  const diskPct = Number(s.diskAlertPct) || 0;
+  const tonerPct = Number(s.tonerAlertPct) || 0;
+  const RAM_PCT = 90; // memória não tem limite próprio nas Configurações
+
+  const fmtDH = (iso) =>
+    iso
+      ? new Date(iso).toLocaleString('pt-BR', {
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+      : '';
+
+  const probs = [];
+  (State.db.devices || []).forEach((d) => {
+    if (d.tipo === 'maquina') {
+      const e = Mon.state[d.id];
+      if (!e) return;
+      if (e.online === false) {
+        probs.push({
+          sev: 'danger',
+          gravidade: 'Crítico',
+          device: d,
+          problema: 'Offline',
+          detalhe:
+            'Sem responder ao ping' +
+            (e.lastSeen ? ' — visto por último ' + fmtDH(e.lastSeen) : ''),
+          act: 'mon'
+        });
+        return; // offline: a telemetria antiga não vira problema extra
+      }
+      if (diskPct > 0 && typeof e.disk === 'number' && e.disk >= diskPct) {
+        probs.push({
+          sev: 'danger',
+          gravidade: 'Crítico',
+          device: d,
+          problema: 'Disco quase cheio',
+          detalhe: `C: em ${e.disk}%` + (e.diskFree != null ? ` (livre ${e.diskFree} GB)` : ''),
+          act: 'mon'
+        });
+      }
+      if (typeof e.ram === 'number' && e.ram >= RAM_PCT) {
+        probs.push({
+          sev: 'warn',
+          gravidade: 'Atenção',
+          device: d,
+          problema: 'Memória alta',
+          detalhe: `RAM em ${e.ram}%`,
+          act: 'mon'
+        });
+      }
+    } else if (d.tipo === 'impressora' && tonerPct > 0 && d.snmp && d.snmp.ok) {
+      const known = (d.snmp.toners || []).filter((t) => typeof t.pct === 'number' && t.pct >= 0);
+      if (!known.length) return;
+      const min = Math.min(...known.map((t) => t.pct));
+      if (min <= tonerPct) {
+        probs.push({
+          sev: 'warn',
+          gravidade: 'Atenção',
+          device: d,
+          problema: 'Toner baixo',
+          detalhe: `Menor nível: ${min}%`,
+          act: 'toner'
+        });
+      }
+    }
+  });
+
+  // críticos primeiro; empate em ordem alfabética
+  probs.sort(
+    (a, b) =>
+      (a.sev === 'danger' ? 0 : 1) - (b.sev === 'danger' ? 0 : 1) ||
+      String(a.device.nome || '').localeCompare(String(b.device.nome || ''))
+  );
+  return probs;
+}
+
+function buildProblemas(wrap) {
+  wrap.innerHTML = '';
+  const probs = collectProblems();
+
+  if (!probs.length) {
+    wrap.appendChild(
+      el(
+        'div',
+        { class: 'panel' },
+        `<h2>✓ Nenhum problema detectado</h2>
+         <p class="muted">Todas as máquinas monitoradas estão respondendo e dentro dos limites
+         de disco, memória e toner. Os limites são ajustáveis em Configurações.</p>`
+      )
+    );
+    return;
+  }
+
+  const criticos = probs.filter((p) => p.sev === 'danger').length;
+  wrap.appendChild(
+    el(
+      'p',
+      { class: 'muted' },
+      `${probs.length} problema${probs.length > 1 ? 's' : ''} — ` +
+        `${criticos} crítico${criticos === 1 ? '' : 's'}, ${probs.length - criticos} de atenção.`
+    )
+  );
+
+  const tbl = el('table', { class: 'tbl' });
+  tbl.innerHTML = `<thead><tr>
+    <th>Gravidade</th><th>Equipamento</th><th>Setor</th><th>Problema</th><th>Detalhe</th><th></th>
+  </tr></thead>`;
+  const tb = el('tbody', {});
+  probs.forEach((p) => {
+    const tr = el('tr', {});
+    tr.innerHTML = `
+      <td><span class="badge ${p.sev}">${p.gravidade}</span></td>
+      <td>${esc(p.device.nome || p.device.host || '—')}</td>
+      <td>${esc(p.device.setor || '—')}</td>
+      <td>${esc(p.problema)}</td>
+      <td>${esc(p.detalhe)}</td>`;
+    const td = el('td', {});
+    const btn = el('button', { class: 'btn' }, p.act === 'toner' ? 'Pedir toner' : 'Ver máquina');
+    btn.onclick = () => {
+      if (p.act === 'toner') sendTonerRequest(p.device);
+      else {
+        // abre o Monitoramento já no setor da máquina com problema
+        if (p.device.setor) Mon.openGroup = p.device.setor;
+        navigate('monitoramento');
+      }
+    };
+    td.appendChild(btn);
+    tr.appendChild(td);
+    tb.appendChild(tr);
+  });
+  tbl.appendChild(tb);
+
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(tbl);
+  wrap.appendChild(panel);
+}
+
+function renderProblemas(root) {
+  root.appendChild(
+    el(
+      'p',
+      { class: 'muted' },
+      'Os mesmos avisos que aparecem no canto da tela (offline, disco, memória e toner), ' +
+        'todos reunidos aqui e atualizados ao vivo.'
+    )
+  );
+  const wrap = el('div', { id: 'probList' });
+  root.appendChild(wrap);
+  buildProblemas(wrap);
+
+  // mesma fonte do Monitoramento: snapshot agora + atualizações ao vivo
+  window.api.monitor.getSnapshot().then((state) => {
+    Mon.state = state;
+    buildProblemas(wrap);
+  });
+  const listener = window.api.monitor.onUpdate((state) => {
+    Mon.state = state;
+    buildProblemas(wrap);
+  });
+  State.onLeave = () => window.api.monitor.offUpdate(listener);
 }
 
 /* ========================= Relatórios (Fase 5) ========================= */

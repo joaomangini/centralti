@@ -3,6 +3,23 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.4.0] — 2026-06-11
+
+### Adicionado
+
+- **Aba "Problemas"** na barra lateral (entre Monitoramento e Relatórios):
+  reúne num só lugar, atualizado ao vivo, tudo o que dispara os avisos do
+  Windows — máquina offline, disco quase cheio, memória alta (≥ 90%) e toner
+  baixo. Críticos aparecem primeiro; cada linha tem atalho "Ver máquina"
+  (abre o Monitoramento já no setor certo) ou "Pedir toner".
+
+### Corrigido
+
+- **Captura de tela "sumida"**: o aviso de sucesso não dizia onde o arquivo
+  foi salvo. Agora mostra o caminho (`Imagens\CentralTI\Capturas`), é clicável
+  (abre o Explorer com o PNG recém-salvo já selecionado) e o menu de botão
+  direito ganhou "Abrir pasta de capturas".
+
 ## [0.3.0] — 2026-06-11
 
 ### Adicionado

@@ -177,6 +177,10 @@ body {
 .saved-hint.show {
   opacity: 1;
 }
+.saved-hint.clickable {
+  cursor: pointer;
+  text-decoration: underline;
+}
 
 .view {
   flex: 1;
