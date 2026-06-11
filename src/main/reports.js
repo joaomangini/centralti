@@ -74,19 +74,36 @@ function generateChamadosXlsx(history) {
   const tipoTxt = (k) =>
     k === 'toner' ? 'Troca de toner' : k === 'reparo' ? 'Manutenção' : 'Chamado';
 
-  const rows = [['Data', 'Hora', 'Tipo', 'Impressora', 'Setor', 'Descrição']];
+  const rows = [
+    [
+      'Data',
+      'Hora',
+      'Tipo',
+      'Impressora',
+      'Setor',
+      'Descrição',
+      'Status',
+      'Resolvido em',
+      'Tempo (dias)'
+    ]
+  ];
   chamados
     .slice()
     .sort((a, b) => (b.ts || '').localeCompare(a.ts || ''))
     .forEach((h) => {
       const d = h.ts ? new Date(h.ts) : null;
+      const res = h.resolvedAt ? new Date(h.resolvedAt) : null;
+      const dias = d && res ? Math.round(((res - d) / 86400000) * 10) / 10 : '';
       rows.push([
         d ? d.toLocaleDateString('pt-BR') : '',
         d ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '',
         tipoTxt(h.kind),
         h.alvo || '',
         h.setor || '',
-        h.descricao || ''
+        h.descricao || '',
+        h.status === 'resolvido' ? 'Resolvido' : 'Aberto',
+        res ? res.toLocaleDateString('pt-BR') : '',
+        dias
       ]);
     });
 
@@ -111,6 +128,102 @@ function generateChamadosXlsx(history) {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, _sheet(resumo), 'Resumo mensal');
   XLSX.utils.book_append_sheet(wb, _sheet(rows), 'Chamados');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
+/* ──────────────────────────────────────────────
+   Impressão — páginas por mês a partir das leituras
+   de contador (db.counters, 1 amostra/dia/impressora)
+   ────────────────────────────────────────────── */
+
+/**
+ * Páginas impressas por impressora por mês.
+ * Mês M = (última leitura em M) − (última leitura antes de M).
+ * Sem leitura anterior, usa a primeira do próprio mês (parcial).
+ * Contador que regrediu (troca de placa/reset) → mês fica sem valor.
+ */
+function monthlyPages(db, months = 12) {
+  const printers = (db.devices || []).filter((d) => d.tipo === 'impressora');
+  const byDevice = {};
+  (db.counters || []).forEach((c) => {
+    if (typeof c.counter !== 'number') return;
+    (byDevice[c.deviceId] = byDevice[c.deviceId] || []).push(c);
+  });
+  Object.values(byDevice).forEach((arr) => arr.sort((a, b) => a.day.localeCompare(b.day)));
+
+  const now = new Date();
+  const cols = Array.from({ length: months }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - (months - 1 - i), 1);
+    return {
+      ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
+      label: d
+        .toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' })
+        .replace('. de ', '/')
+    };
+  });
+
+  const linhas = printers.map((d) => {
+    const arr = byDevice[d.id] || [];
+    const byMonth = {};
+    let total = 0;
+    let hasAny = false;
+    cols.forEach(({ ym }) => {
+      const inM = arr.filter((c) => c.day.slice(0, 7) === ym);
+      const before = arr.filter((c) => c.day.slice(0, 7) < ym);
+      let pages = null;
+      if (inM.length) {
+        const end = inM[inM.length - 1].counter;
+        const start = before.length
+          ? before[before.length - 1].counter
+          : inM.length > 1
+            ? inM[0].counter
+            : null;
+        if (start != null && end >= start) pages = end - start;
+      }
+      byMonth[ym] = pages;
+      if (pages != null) {
+        total += pages;
+        hasAny = true;
+      }
+    });
+    return {
+      id: d.id,
+      nome: d.nome,
+      setor: d.setor || '',
+      byMonth,
+      total,
+      hasAny,
+      lastCounter: arr.length ? arr[arr.length - 1].counter : null,
+      lastDay: arr.length ? arr[arr.length - 1].day : null
+    };
+  });
+  return { months: cols, printers: linhas };
+}
+
+/* Excel — páginas por mês (franquia/custo) + leituras brutas */
+function generateImpressaoXlsx(db, months = 12) {
+  const { months: cols, printers } = monthlyPages(db, months);
+
+  const rows = [['Impressora', 'Setor', ...cols.map((c) => c.label), 'Total', 'Contador atual']];
+  printers.forEach((p) =>
+    rows.push([
+      p.nome,
+      p.setor,
+      ...cols.map((c) => p.byMonth[c.ym] ?? ''),
+      p.hasAny ? p.total : '',
+      p.lastCounter ?? ''
+    ])
+  );
+
+  const leituras = [['Data', 'Impressora', 'Setor', 'Contador']];
+  (db.counters || [])
+    .slice()
+    .sort((a, b) => (b.day || '').localeCompare(a.day || ''))
+    .forEach((c) => leituras.push([c.day, c.nome || '', c.setor || '', c.counter]));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, _sheet(rows), 'Páginas por mês');
+  XLSX.utils.book_append_sheet(wb, _sheet(leituras), 'Leituras');
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
@@ -139,4 +252,10 @@ async function generateQr(text, width = 240) {
   });
 }
 
-module.exports = { generateInventarioXlsx, generateChamadosXlsx, generateQr };
+module.exports = {
+  generateInventarioXlsx,
+  generateChamadosXlsx,
+  generateImpressaoXlsx,
+  monthlyPages,
+  generateQr
+};

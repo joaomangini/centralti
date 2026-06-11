@@ -135,13 +135,14 @@ class Monitor {
     }
   }
 
-  async refresh() {
+  /** Verificação imediata; por padrão força também a telemetria WMI completa. */
+  async refresh(force = true) {
     if (this._ticking) return;
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = null;
     }
-    await this._tick();
+    await this._tick(force);
   }
 
   getAll() {
@@ -152,14 +153,14 @@ class Monitor {
     this._timer = setTimeout(() => this._tick(), ms);
   }
 
-  async _tick() {
+  async _tick(force = false) {
     if (!this._running) return;
     this._ticking = true;
     try {
       const devices = (this.store.getAll().devices || []).filter(
         (d) => d.tipo === 'maquina' && d.host
       );
-      await Promise.all(devices.map((d) => this._checkDevice(d)));
+      await Promise.all(devices.map((d) => this._checkDevice(d, force)));
       if (this.onUpdate) this.onUpdate(this.state);
     } finally {
       this._ticking = false;
@@ -170,7 +171,7 @@ class Monitor {
     }
   }
 
-  async _checkDevice(device) {
+  async _checkDevice(device, force = false) {
     const prev = this.state[device.id] || {};
     const now = new Date().toISOString();
     const entry = { ...prev, id: device.id, nome: device.nome, host: device.host, lastCheck: now };
@@ -183,6 +184,17 @@ class Monitor {
 
       if (alive) {
         entry.lastSeen = now;
+        // O WMI é bem mais pesado que o ping (spawn de PowerShell + DCOM por
+        // máquina) — roda na sua própria cadência, não a cada ping. Marca a
+        // TENTATIVA (não o sucesso) p/ não martelar máquinas com WMI bloqueado.
+        const teleSec = Math.max(30, Number(this.store.getSettings().telemetryIntervalSec) || 300);
+        const due =
+          force || !entry.wmiAt || Date.now() - new Date(entry.wmiAt).getTime() >= teleSec * 1000;
+        if (!due) {
+          this.state[device.id] = entry;
+          return;
+        }
+        entry.wmiAt = now;
         await this._sem.acquire();
         try {
           const w = await wmiQuery(device.host);

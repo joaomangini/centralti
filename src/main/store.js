@@ -12,6 +12,7 @@
  *     devices:  [...]  // ativos: máquinas, impressoras
  *     toners:   [...]  // estoque/uso de toner
  *     history:  [...]  // auditoria de eventos
+ *     counters: [...]  // leituras de contador das impressoras (1 por dia por impressora)
  *     settings: {...}  // configurações do app
  *     meta:     { version, savedAt }
  *   }
@@ -28,15 +29,21 @@ function defaultDb() {
     devices: [],
     toners: [],
     history: [],
+    counters: [],
     settings: {
       theme: 'claro',
       vncPort: 5900,
       pingIntervalSec: 30,
+      telemetryIntervalSec: 300, // WMI (CPU/RAM/disco) é mais pesado que o ping
       cpuAlert: 90,
       ramAlert: 90,
       lowStockThreshold: 2,
       offlineAlert: true,
       snmpCommunity: 'public',
+      snmpAutoMin: 60, // leitura automática das impressoras (minutos, 0 = desligado)
+      tonerAlertPct: 15, // alerta quando o menor toner ficar abaixo disto (0 = desligado)
+      alertOfflineMin: 5, // alerta quando máquina cair por X minutos (0 = desligado)
+      diskAlertPct: 90, // alerta de disco quase cheio (0 = desligado)
       fornecedorWhats: '', // WhatsApp da FG Copiadora (fornecedor de toner/manutenção)
       fornecedorNome: 'FG Copiadora'
     }
@@ -140,13 +147,49 @@ class Store {
     return this.db;
   }
 
-  /** Substitui uma coleção inteira (devices/toners/history) e salva. */
+  /** Substitui uma coleção inteira (devices/toners/history/counters) e salva. */
   setCollection(name, items) {
-    if (!['devices', 'toners', 'history'].includes(name)) {
+    if (!['devices', 'toners', 'history', 'counters'].includes(name)) {
       throw new Error('coleção inválida: ' + name);
     }
     this.db[name] = Array.isArray(items) ? items : [];
     return this.save();
+  }
+
+  /**
+   * Cópia de segurança do banco em userData/backups.
+   *   backup('auto', 7)        → backups/auto-YYYY-MM-DD.json (1 por dia, mantém 7)
+   *   backup('pre-import', 5)  → backups/pre-import-<timestamp>.json (mantém 5)
+   * Nunca lança: backup falhado não pode impedir o app de funcionar.
+   */
+  backup(prefix = 'auto', keep = 7) {
+    try {
+      if (!fs.existsSync(this.file)) return null;
+      const dir = path.join(path.dirname(this.file), 'backups');
+      fs.mkdirSync(dir, { recursive: true });
+      const stamp =
+        prefix === 'auto'
+          ? new Date().toISOString().slice(0, 10)
+          : new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const dest = path.join(dir, `${prefix}-${stamp}.json`);
+      if (prefix === 'auto' && fs.existsSync(dest)) return dest; // já fez hoje
+      fs.copyFileSync(this.file, dest);
+      // poda: mantém só os N mais recentes deste prefixo
+      const files = fs
+        .readdirSync(dir)
+        .filter((f) => f.startsWith(prefix + '-') && f.endsWith('.json'))
+        .sort();
+      while (files.length > keep) {
+        try {
+          fs.unlinkSync(path.join(dir, files.shift()));
+        } catch (_) {
+          files.length = 0; // não consegue apagar (ACL?) — desiste da poda
+        }
+      }
+      return dest;
+    } catch (_) {
+      return null;
+    }
   }
 
   getSettings() {

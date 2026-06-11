@@ -3,6 +3,48 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.3.0] — 2026-06-11
+
+### Adicionado
+
+- **Leitura SNMP automática das impressoras**: o app lê contador e toner de
+  todas as impressoras sozinho (padrão a cada 60 min, configurável; 0 desliga).
+- **Alertas como notificação do Windows**: toner baixo (com atalho que abre o
+  pedido de troca pronto), máquina que caiu durante o expediente e disco quase
+  cheio. Limites configuráveis em Configurações; clicar na notificação abre a
+  tela certa.
+- **Relatório de impressão (páginas por mês)**: nova aba Relatórios → Impressão
+  com o volume impresso por impressora por mês (controle de franquia/custo),
+  alimentada pelas leituras de contador (manuais e automáticas) + exportação
+  Excel com 12 meses e leituras brutas.
+- **Chamados com status**: cada chamado nasce "Aberto" e pode ser marcado como
+  "Resolvido" em Relatórios → Chamados; a tela e o Excel mostram o tempo de
+  atendimento, e o dashboard avisa quantos chamados seguem abertos.
+- **Pendências mais úteis no dashboard**: toner baixo detectado por SNMP (com
+  botão "Pedir toner") e chamados em aberto (com atalho para a lista).
+- **Backup automático do banco**: cópia diária em `backups/` (mantém as últimas
+  7) e cópia extra antes de qualquer importação — importar deixou de ser um
+  risco de perder tudo.
+
+### Corrigido
+
+- **Multiusuário no mesmo PC**: o Windows só dava permissão de escrita ao
+  usuário que criou o arquivo de dados em `C:\ProgramData\CentralTI` — o
+  segundo usuário da máquina não conseguia salvar nada. O app agora garante a
+  permissão correta (grupo Usuários: Modificar) a cada inicialização.
+- **Log de diagnóstico sem limite**: o log do WhatsApp crescia para sempre;
+  agora rotaciona ao passar de 1 MB.
+
+### Alterado
+
+- **Telemetria em cadência própria**: CPU/RAM/disco via WMI agora rodam a cada
+  5 min (configurável) em vez de a cada ping (30 s) — com ~100 máquinas isso
+  corta dezenas de processos PowerShell por ciclo sem perder o status
+  online/offline, que continua no ritmo do ping. "Verificar agora" força a
+  leitura completa.
+- Configurações ganhou os campos: intervalo do ping, telemetria, leitura
+  automática SNMP e os três limites de alerta.
+
 ## [0.2.2] — 2026-06-10
 
 ### Corrigido

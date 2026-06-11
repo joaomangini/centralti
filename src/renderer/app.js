@@ -197,6 +197,19 @@ async function boot() {
     btn.addEventListener('click', () => navigate(btn.dataset.view));
   });
 
+  // Banco mudou no processo principal (leitura SNMP automática): atualiza o
+  // estado e re-renderiza só as views "calmas" — nunca no meio de um modal,
+  // nem no Monitoramento (reiniciaria as transmissões VNC ao vivo) ou
+  // Configurações/WhatsApp (perderia foco/estado de digitação).
+  window.api.onDbChanged((db) => {
+    State.db = db;
+    const calm = ['dashboard', 'inventario', 'relatorios'].includes(State.view);
+    if (calm && !document.querySelector('.modal-backdrop')) navigate(State.view);
+  });
+
+  // Clique numa notificação do Windows → vai direto para a view do aviso.
+  window.api.onNavigate((view) => navigate(view));
+
   navigate('dashboard');
 }
 
@@ -682,7 +695,7 @@ async function readPrinterSnmp(device, btn) {
   }
   try {
     // Leitura SNMP — erro aqui significa que a impressora não respondeu
-    device.snmp = await window.api.printer.read(device.ip);
+    device.snmp = await window.api.printer.read(device.ip, device.id);
   } catch (e) {
     device.snmp = { ok: false, error: e.message || 'erro', at: new Date().toISOString() };
   }
@@ -713,7 +726,7 @@ async function readAllPrinters(btn) {
       await Promise.all(
         lote.map(async (p) => {
           try {
-            p.snmp = await window.api.printer.read(p.ip);
+            p.snmp = await window.api.printer.read(p.ip, p.id);
             if (p.snmp.ok) ok++;
             else fail++;
           } catch (e) {
@@ -738,9 +751,10 @@ async function readAllPrinters(btn) {
 function chamadoStats() {
   const now = new Date();
   const ym = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  const s = { mesToner: 0, mesReparo: 0, totToner: 0, totReparo: 0 };
+  const s = { mesToner: 0, mesReparo: 0, totToner: 0, totReparo: 0, abertos: 0 };
   (State.db.history || []).forEach((h) => {
     if (h.tipo !== 'Chamado') return;
+    if (h.status !== 'resolvido') s.abertos++;
     const noMes = (h.ts || '').slice(0, 7) === ym;
     if (h.kind === 'toner') {
       s.totToner++;
@@ -857,7 +871,8 @@ async function confirmAndSend(text, titulo, meta = {}) {
       setor: meta.device ? meta.device.setor || '' : '',
       titulo: titulo || 'Pedido',
       descricao,
-      toner: tonerDescontado || undefined
+      toner: tonerDescontado || undefined,
+      status: 'aberto' // fechado depois em Relatórios → Chamados ("Resolver")
     });
     // Re-renderiza a vista atual p/ atualizar já os contadores (toner/chamados)
     // e o stock — sem isto o ecrã só mudava ao trocar de aba e voltar.
@@ -927,9 +942,21 @@ function printerInfoLines(d) {
   );
 }
 
+// Pedido de troca de toner — usado no menu da impressora E nas pendências
+// do dashboard (alerta de toner baixo).
+function sendTonerRequest(device) {
+  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
+  confirmAndSend(
+    `Olá, ${fornecedor}! Solicito *troca de toner*:\n\n` +
+      printerInfoLines(device) +
+      `\n🎨 Toner: ${device.tonerModelo || '—'}`,
+    'Pedir troca de toner',
+    { kind: 'toner', device }
+  );
+}
+
 function printerWhatsMenu(x, y, device) {
   closeCtxMenu();
-  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
   const menu = el('div', { class: 'ctx-menu' });
   const item = (label, svg, handler) => {
     const b = el('button', {}, `<svg viewBox="0 0 24 24">${svg}</svg>${label}`);
@@ -944,14 +971,7 @@ function printerWhatsMenu(x, y, device) {
     item(
       'Pedir troca de toner',
       '<path d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>',
-      () =>
-        confirmAndSend(
-          `Olá, ${fornecedor}! Solicito *troca de toner*:\n\n` +
-            printerInfoLines(device) +
-            `\n🎨 Toner: ${device.tonerModelo || '—'}`,
-          'Pedir troca de toner',
-          { kind: 'toner', device }
-        )
+      () => sendTonerRequest(device)
     )
   );
   menu.appendChild(
@@ -1183,6 +1203,45 @@ function computePendencias() {
       })
     );
 
+  // Toner baixo detectado pela leitura SNMP (manual ou automática) — com
+  // atalho que abre o pedido de troca já pronto para o fornecedor.
+  const alertPct = Number(State.settings.tonerAlertPct ?? 15);
+  if (alertPct > 0) {
+    State.db.devices
+      .filter((d) => d.tipo === 'impressora' && d.snmp && d.snmp.ok)
+      .forEach((d) => {
+        const known = (d.snmp.toners || []).filter((t) => typeof t.pct === 'number' && t.pct >= 0);
+        if (!known.length) return;
+        const min = Math.min(...known.map((t) => t.pct));
+        if (min > alertPct) return;
+        pend.push({
+          crit: min <= 5,
+          txt: `Toner baixo: ${d.nome} (${min}%)`,
+          sub: d.setor || 'sem setor',
+          act: { label: 'Pedir toner', run: () => sendTonerRequest(d) }
+        });
+      });
+  }
+
+  // Chamados ainda não resolvidos com o fornecedor
+  const abertos = (State.db.history || []).filter(
+    (h) => h.tipo === 'Chamado' && h.status !== 'resolvido'
+  ).length;
+  if (abertos > 0) {
+    pend.push({
+      crit: false,
+      txt: `${abertos} chamado${abertos > 1 ? 's' : ''} em aberto com o fornecedor`,
+      sub: 'Marque como resolvido quando for atendido',
+      act: {
+        label: 'Ver chamados',
+        run: () => {
+          Rel.seg = 'chamados';
+          navigate('relatorios');
+        }
+      }
+    });
+  }
+
   return pend;
 }
 
@@ -1193,15 +1252,19 @@ function renderPendencias(root) {
   panel.appendChild(el('h2', {}, `⚠ Pendências (${pend.length})`));
   const list = el('div', { class: 'pend-list' });
   pend.forEach((p) => {
-    list.appendChild(
-      el(
-        'div',
-        { class: 'pend-item' + (p.crit ? ' crit' : '') },
-        `
+    const item = el(
+      'div',
+      { class: 'pend-item' + (p.crit ? ' crit' : '') },
+      `
       <div class="pend-txt">${esc(p.txt)}<small>${esc(p.sub)}</small></div>
     `
-      )
     );
+    if (p.act) {
+      const b = el('button', { class: 'btn' }, esc(p.act.label));
+      b.onclick = p.act.run;
+      item.appendChild(b);
+    }
+    list.appendChild(item);
   });
   panel.appendChild(list);
   root.appendChild(panel);
@@ -2097,6 +2160,7 @@ function renderRelatorios(root) {
   [
     ['inventario', 'Inventário'],
     ['chamados', 'Chamados'],
+    ['impressao', 'Impressão'],
     ['consumo', 'Consumo de toner'],
     ['etiquetas', 'Etiquetas']
   ].forEach(([key, lbl]) => {
@@ -2111,8 +2175,92 @@ function renderRelatorios(root) {
 
   if (Rel.seg === 'inventario') renderRelInventario(root);
   else if (Rel.seg === 'chamados') renderRelChamados(root);
+  else if (Rel.seg === 'impressao') renderRelImpressao(root);
   else if (Rel.seg === 'consumo') renderRelConsumo(root);
   else renderRelEtiquetas(root);
+}
+
+/* ─── aba Impressão (páginas por mês via contadores SNMP) ── */
+
+async function renderRelImpressao(root) {
+  const data = await window.api.report.impressaoData(6);
+  const ymAtual = data.months.length ? data.months[data.months.length - 1].ym : '';
+  const comLeitura = data.printers.filter((p) => p.lastCounter != null);
+  const pagMes = data.printers.reduce((acc, p) => acc + (p.byMonth[ymAtual] || 0), 0);
+  const pagTotal = data.printers.reduce((acc, p) => acc + (p.hasAny ? p.total : 0), 0);
+
+  const sp = el('div', { class: 'panel' });
+  sp.appendChild(el('h2', {}, 'Volume de impressão'));
+  const sum = el('div', { class: 'rel-summary' });
+  [
+    [pagMes.toLocaleString('pt-BR'), 'Páginas este mês'],
+    [pagTotal.toLocaleString('pt-BR'), 'Páginas (6 meses)'],
+    [comLeitura.length, 'Impressoras com leitura']
+  ].forEach(([v, l]) =>
+    sum.appendChild(
+      el(
+        'div',
+        { class: 'rel-stat' },
+        `<span class="rel-stat-val">${v}</span><span class="rel-stat-lbl">${l}</span>`
+      )
+    )
+  );
+  sp.appendChild(sum);
+  root.appendChild(sp);
+
+  const toolbar = el('div', { class: 'toolbar' });
+  const expBtn = el(
+    'button',
+    { class: 'btn btn-primary' },
+    '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Exportar Excel (12 meses)'
+  );
+  expBtn.onclick = async () => {
+    expBtn.disabled = true;
+    const r = await window.api.report.impressao();
+    expBtn.disabled = false;
+    if (r.ok) flashSaved('Exportado: ' + r.path.split('\\').pop());
+  };
+  toolbar.appendChild(expBtn);
+  root.appendChild(toolbar);
+
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(el('h2', {}, 'Páginas impressas por mês'));
+  if (!comLeitura.length) {
+    panel.appendChild(
+      el(
+        'p',
+        { class: 'muted' },
+        'Ainda sem leituras de contador. Elas são registradas a cada leitura SNMP ' +
+          '(botão 🔄 nas impressoras ou a leitura automática) — o relatório vai se ' +
+          'preenchendo com o tempo: o 1º mês fecha quando houver 2 leituras em dias diferentes.'
+      )
+    );
+    root.appendChild(panel);
+    return;
+  }
+
+  const tbl = el('table', { class: 'tbl' });
+  tbl.innerHTML = `<thead><tr><th>Impressora</th><th>Setor</th>${data.months
+    .map((m) => `<th>${esc(m.label)}</th>`)
+    .join('')}<th>Total</th><th>Contador atual</th></tr></thead>`;
+  const tb = el('tbody');
+  data.printers
+    .slice()
+    .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''))
+    .forEach((p) => {
+      const meses = data.months
+        .map((m) => {
+          const v = p.byMonth[m.ym];
+          return `<td>${v != null ? v.toLocaleString('pt-BR') : '—'}</td>`;
+        })
+        .join('');
+      tb.innerHTML += `<tr><td><strong>${esc(p.nome)}</strong></td><td>${esc(p.setor) || '—'}</td>${meses}
+        <td><strong>${p.hasAny ? p.total.toLocaleString('pt-BR') : '—'}</strong></td>
+        <td>${p.lastCounter != null ? p.lastCounter.toLocaleString('pt-BR') : '—'}</td></tr>`;
+    });
+  tbl.appendChild(tb);
+  panel.appendChild(tbl);
+  root.appendChild(panel);
 }
 
 /* ─── aba Chamados (toner / manutenção) ─────────────────── */
@@ -2128,16 +2276,17 @@ function renderRelChamados(root) {
   sp.appendChild(el('h2', {}, 'Resumo de chamados'));
   const sum = el('div', { class: 'rel-summary' });
   [
+    [cs.abertos, 'Em aberto', cs.abertos > 0 ? 'var(--warn)' : ''],
     [cs.mesToner, 'Trocas de toner (mês)'],
     [cs.mesReparo, 'Manutenções (mês)'],
     [cs.totToner, 'Toner (período todo)'],
     [cs.totReparo, 'Manutenção (período todo)']
-  ].forEach(([v, l]) =>
+  ].forEach(([v, l, c]) =>
     sum.appendChild(
       el(
         'div',
         { class: 'rel-stat' },
-        `<span class="rel-stat-val">${v}</span><span class="rel-stat-lbl">${l}</span>`
+        `<span class="rel-stat-val"${c ? ` style="color:${c}"` : ''}>${v}</span><span class="rel-stat-lbl">${l}</span>`
       )
     )
   );
@@ -2169,31 +2318,59 @@ function renderRelChamados(root) {
         'Nenhum chamado registrado ainda. Eles aparecem aqui quando você envia um pedido de toner ou manutenção pelo WhatsApp.'
       )
     );
+
     root.appendChild(panel);
     return;
   }
+  const fmtDH = (iso) => {
+    if (!iso) return '—';
+    return new Date(iso).toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  };
+
   const tbl = el('table', { class: 'tbl' });
   tbl.innerHTML =
-    '<thead><tr><th>Data</th><th>Tipo</th><th>Impressora</th><th>Setor</th><th>Descrição</th></tr></thead>';
+    '<thead><tr><th>Data</th><th>Tipo</th><th>Impressora</th><th>Setor</th><th>Descrição</th><th>Status</th><th></th></tr></thead>';
   const tb = el('tbody');
   chamados.forEach((h) => {
-    const d = h.ts ? new Date(h.ts) : null;
-    const data = d
-      ? d.toLocaleString('pt-BR', {
-          day: '2-digit',
-          month: '2-digit',
-          year: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit'
-        })
-      : '—';
     const tipo =
       h.kind === 'toner'
         ? '<span class="badge warn">Troca de toner</span>'
         : h.kind === 'reparo'
           ? '<span class="badge ok">Manutenção</span>'
           : esc(h.titulo || 'Chamado');
-    tb.innerHTML += `<tr><td>${esc(data)}</td><td>${tipo}</td><td><strong>${esc(h.alvo || '—')}</strong></td><td>${esc(h.setor) || '—'}</td><td>${esc(h.descricao || '—')}</td></tr>`;
+
+    const aberto = h.status !== 'resolvido';
+    const status = aberto
+      ? '<span class="badge warn">Aberto</span>'
+      : `<span class="badge ok" title="Resolvido em ${esc(fmtDH(h.resolvedAt))}">Resolvido</span>`;
+    // tempo de atendimento (abertura → resolução)
+    let acao = '';
+    if (!aberto && h.resolvedAt && h.ts) {
+      const dias = (new Date(h.resolvedAt) - new Date(h.ts)) / 86400000;
+      acao = `<small class="muted">${dias < 1 ? 'no mesmo dia' : Math.round(dias * 10) / 10 + ' dia(s)'}</small>`;
+    }
+
+    const tr = el('tr');
+    tr.innerHTML = `<td>${esc(fmtDH(h.ts))}</td><td>${tipo}</td><td><strong>${esc(h.alvo || '—')}</strong></td><td>${esc(h.setor) || '—'}</td><td>${esc(h.descricao || '—')}</td><td>${status}</td>
+      <td>${aberto ? '<button class="icon-btn resolve" title="Marcar como resolvido"><svg viewBox="0 0 24 24"><path d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"/></svg></button>' : acao}</td>`;
+    const rb = tr.querySelector('.resolve');
+    if (rb) {
+      rb.onclick = () => {
+        h.status = 'resolvido';
+        h.resolvedAt = new Date().toISOString();
+        saveCol('history').then((ok) => {
+          if (ok) flashSaved('Chamado resolvido');
+          navigate('relatorios');
+        });
+      };
+    }
+    tb.appendChild(tr);
   });
   tbl.appendChild(tb);
   panel.appendChild(tbl);
@@ -2518,13 +2695,48 @@ function renderConfig(root) {
   fp.appendChild(frow);
   root.appendChild(fp);
 
+  // helper de campo numérico (0 = recurso desligado)
+  const mkNumField = (label, key) => {
+    const f = el('label', { class: 'field' }, `<span>${esc(label)}</span>`);
+    const inp = el('input', { type: 'number', min: '0' });
+    inp.value = s[key] ?? 0;
+    inp.onchange = async () => {
+      State.settings = await window.api.setSettings({ [key]: Math.max(0, Number(inp.value) || 0) });
+      flashSaved('Salvo');
+    };
+    f.appendChild(inp);
+    return f;
+  };
+
   // Rede (SNMP das impressoras)
   const np = el('div', { class: 'panel' });
   np.appendChild(el('h2', {}, 'Rede'));
   const nrow = el('div', { class: 'row' });
   nrow.appendChild(mkField('Comunidade SNMP das impressoras', 'snmpCommunity', 'public'));
+  nrow.appendChild(
+    mkNumField('Leitura automática das impressoras (min, 0 = desligada)', 'snmpAutoMin')
+  );
   np.appendChild(nrow);
   root.appendChild(np);
+
+  // Monitoramento & alertas
+  const mp = el('div', { class: 'panel' });
+  mp.appendChild(el('h2', {}, 'Monitoramento & alertas'));
+  mp.appendChild(
+    el(
+      'p',
+      { class: 'muted' },
+      'Os alertas aparecem como notificação do Windows. Use 0 para desligar um alerta.'
+    )
+  );
+  const mrow = el('div', { class: 'row' });
+  mrow.appendChild(mkNumField('Intervalo do ping (s)', 'pingIntervalSec'));
+  mrow.appendChild(mkNumField('Telemetria CPU/RAM/disco (s)', 'telemetryIntervalSec'));
+  mrow.appendChild(mkNumField('Alerta de máquina offline (min)', 'alertOfflineMin'));
+  mrow.appendChild(mkNumField('Alerta de disco cheio (%)', 'diskAlertPct'));
+  mrow.appendChild(mkNumField('Alerta de toner baixo (%)', 'tonerAlertPct'));
+  mp.appendChild(mrow);
+  root.appendChild(mp);
 
   const bk = el('div', { class: 'panel' });
   bk.appendChild(el('h2', {}, 'Dados & Backup'));

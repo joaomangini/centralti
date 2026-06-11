@@ -16,6 +16,20 @@ contextBridge.exposeInMainWorld('api', {
   // App
   appInfo: () => ipcRenderer.invoke('app:info'),
 
+  // Banco alterado pelo processo principal (ex.: leitura SNMP automática)
+  onDbChanged: (cb) => {
+    const fn = (_e, db) => cb(db);
+    ipcRenderer.on('db:changed', fn);
+    return fn;
+  },
+
+  // Clique numa notificação do Windows pede navegação para uma view
+  onNavigate: (cb) => {
+    const fn = (_e, view) => cb(view);
+    ipcRenderer.on('ui:navigate', fn);
+    return fn;
+  },
+
   // Licenciamento
   license: {
     get: () => ipcRenderer.invoke('license:get'),
@@ -57,7 +71,9 @@ contextBridge.exposeInMainWorld('api', {
   // Relatórios & QR
   report: {
     inventario: () => ipcRenderer.invoke('report:inventario'),
-    chamados: () => ipcRenderer.invoke('report:chamados')
+    chamados: () => ipcRenderer.invoke('report:chamados'),
+    impressao: () => ipcRenderer.invoke('report:impressao'),
+    impressaoData: (months) => ipcRenderer.invoke('report:impressaoData', months)
   },
   qr: {
     generate: (text, width) => ipcRenderer.invoke('qr:generate', text, width)
@@ -65,7 +81,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // Impressoras (SNMP) e abrir no Edge
   printer: {
-    read: (ip) => ipcRenderer.invoke('printer:read', ip)
+    read: (ip, deviceId) => ipcRenderer.invoke('printer:read', ip, deviceId)
   },
   openInEdge: (url) => ipcRenderer.invoke('open:edge', url),
 
