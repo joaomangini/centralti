@@ -3,6 +3,20 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.5.1] — 2026-08-13
+
+### Adicionado
+
+- **Aba Histórico** (Relatórios → Histórico): tudo o que foi feito no app —
+  cadastros, edições, remoções, pedidos de toner e reparo ao fornecedor, ações
+  remotas e importações — **com o nome de quem fez**. Filtros por período,
+  pessoa, tipo de ação e busca livre; exporta para Excel com uma aba extra de
+  resumo por pessoa. Até agora o autor era gravado mas só aparecia em Chamados.
+- **Sair sozinho por inatividade** (Configurações → Operadores, padrão 10 min,
+  0 desliga). Num PC compartilhado, sem isso tudo o que os colegas fizessem
+  saía no nome de quem abriu o app de manhã. Não interrompe quem está com um
+  formulário aberto.
+
 ## [0.5.0] — 2026-08-13
 
 ### Corrigido (crítico — perda de dados)

@@ -91,7 +91,8 @@ contextBridge.exposeInMainWorld('api', {
     inventario: () => ipcRenderer.invoke('report:inventario'),
     chamados: () => ipcRenderer.invoke('report:chamados'),
     impressao: () => ipcRenderer.invoke('report:impressao'),
-    impressaoData: (months) => ipcRenderer.invoke('report:impressaoData', months)
+    impressaoData: (months) => ipcRenderer.invoke('report:impressaoData', months),
+    historico: (entradas) => ipcRenderer.invoke('report:historico', entradas)
   },
   qr: {
     generate: (text, width) => ipcRenderer.invoke('qr:generate', text, width)

@@ -70,6 +70,7 @@ const INVOKE = {
   REPORT_CHAMADOS: 'report:chamados',
   REPORT_IMPRESSAO: 'report:impressao',
   REPORT_IMPRESSAO_DATA: 'report:impressaoData',
+  REPORT_HISTORICO: 'report:historico',
   QR_GENERATE: 'qr:generate',
 
   // importação por Active Directory

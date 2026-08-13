@@ -38,6 +38,19 @@ function register({ ipcMain, app, dialog, shell, reports }) {
     return { ok: true, path: filePath };
   });
 
+  // Histórico/auditoria. Recebe as entradas JÁ filtradas pela tela, para que o
+  // arquivo saia igual ao que a pessoa está vendo.
+  ipcMain.handle('report:historico', async (_e, entradas) => {
+    const { canceled, filePath } = await dialog.showSaveDialog(appState.mainWindow, {
+      title: 'Salvar histórico',
+      defaultPath: `historico-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      filters: [{ name: 'Excel', extensions: ['xlsx'] }]
+    });
+    if (canceled || !filePath) return { ok: false };
+    fs.writeFileSync(filePath, reports.generateHistoricoXlsx(entradas || []));
+    return { ok: true, path: filePath };
+  });
+
   // dados p/ a tabela de páginas por mês (a UI mostra 6 meses; o Excel sai com 12)
   ipcMain.handle('report:impressaoData', (_e, months) =>
     reports.monthlyPages(appState.store.getAll(), Math.max(1, Math.min(24, Number(months) || 6)))

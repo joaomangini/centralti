@@ -1355,3 +1355,8 @@ table.tbl .actions {
   display: block;
   font-size: 11px;
 }
+
+/* ---- aviso da aba Histórico quando ninguém está identificado ---- */
+.aviso-auditoria {
+  border-left: 4px solid var(--warn, #f59e0b);
+}

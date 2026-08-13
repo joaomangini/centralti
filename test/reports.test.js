@@ -94,3 +94,48 @@ test('generateQr: gera um data URL PNG válido', async () => {
   const url = await reports.generateQr('https://example.com', 128);
   assert.match(url, /^data:image\/png;base64,/);
 });
+
+/* ------------------------- histórico / auditoria ------------------------- */
+
+test('generateHistoricoXlsx: traz o autor e uma aba de resumo por pessoa', () => {
+  const ts = new Date().toISOString();
+  const buf = reports.generateHistoricoXlsx([
+    {
+      ts,
+      tipo: 'Chamado',
+      alvo: 'IMP-RECEPCAO',
+      setor: 'Recepção',
+      autor: 'Ana Paula',
+      titulo: 'Pedir troca de toner'
+    },
+    {
+      ts,
+      tipo: 'Chamado',
+      alvo: 'IMP-FARMACIA',
+      setor: 'Farmácia',
+      autor: 'Bruno Dias',
+      titulo: 'Solicitar reparo'
+    },
+    { ts, tipo: 'Cadastro', alvo: 'Máquina PC-UTI-05', autor: 'Ana Paula' },
+    { ts, tipo: 'Remoção', alvo: 'Toner CF259A' } // sem autor (antes dos operadores)
+  ]);
+
+  const wb = XLSX.read(buf, { type: 'buffer' });
+  assert.deepEqual(wb.SheetNames, ['Histórico', 'Resumo por pessoa']);
+
+  const linhas = XLSX.utils.sheet_to_json(wb.Sheets['Histórico'], { header: 1 });
+  assert.equal(linhas[0][5], 'Quem fez');
+  const autores = linhas.slice(1).map((l) => l[5]);
+  assert.ok(autores.includes('Ana Paula'));
+  assert.ok(autores.includes('Bruno Dias'));
+  assert.ok(autores.includes('(não identificado)'), 'registro antigo deve ficar explícito');
+
+  const resumo = XLSX.utils.sheet_to_json(wb.Sheets['Resumo por pessoa'], { header: 1 });
+  const ana = resumo.find((l) => l[0] === 'Ana Paula');
+  assert.equal(ana[ana.length - 1], 2, 'Ana fez 2 ações');
+});
+
+test('generateHistoricoXlsx: aguenta lista vazia', () => {
+  assert.doesNotThrow(() => reports.generateHistoricoXlsx([]));
+  assert.doesNotThrow(() => reports.generateHistoricoXlsx(null));
+});

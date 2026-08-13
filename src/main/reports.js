@@ -68,6 +68,54 @@ function generateInventarioXlsx(db) {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
+/**
+ * Excel — histórico completo (auditoria): tudo o que foi feito e por quem.
+ * Recebe já filtrado pela tela, para que o arquivo corresponda exatamente ao
+ * que a pessoa está vendo — nada pior que exportar e vir coisa diferente.
+ */
+function generateHistoricoXlsx(entradas) {
+  const lista = (entradas || []).slice().sort((a, b) => (b.ts || '').localeCompare(a.ts || ''));
+  const rows = [['Data', 'Hora', 'Ação', 'Item', 'Setor', 'Quem fez', 'Detalhe', 'Situação']];
+
+  lista.forEach((h) => {
+    const d = h.ts ? new Date(h.ts) : null;
+    rows.push([
+      d ? d.toLocaleDateString('pt-BR') : '',
+      d ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '',
+      h.tipo || '',
+      h.alvo || '',
+      h.setor || '',
+      h.autor || '(não identificado)',
+      h.descricao || h.titulo || '',
+      h.tipo === 'Chamado' ? (h.status === 'resolvido' ? 'Resolvido' : 'Aberto') : ''
+    ]);
+  });
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, _sheet(rows), 'Histórico');
+
+  // Resumo por pessoa: responde "quem mexeu em quê" sem ler linha a linha.
+  const porAutor = new Map();
+  lista.forEach((h) => {
+    const quem = h.autor || '(não identificado)';
+    if (!porAutor.has(quem)) porAutor.set(quem, new Map());
+    const porTipo = porAutor.get(quem);
+    porTipo.set(h.tipo || '—', (porTipo.get(h.tipo || '—') || 0) + 1);
+  });
+
+  const tipos = [...new Set(lista.map((h) => h.tipo || '—'))].sort();
+  const resumo = [['Quem fez', ...tipos, 'Total']];
+  [...porAutor.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .forEach(([quem, porTipo]) => {
+      const linha = tipos.map((t) => porTipo.get(t) || 0);
+      resumo.push([quem, ...linha, linha.reduce((s, n) => s + n, 0)]);
+    });
+  XLSX.utils.book_append_sheet(wb, _sheet(resumo), 'Resumo por pessoa');
+
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
 /* Excel — chamados (toner / manutenção) com resumo mensal */
 function generateChamadosXlsx(history) {
   const chamados = (history || []).filter((h) => h.tipo === 'Chamado');
@@ -269,6 +317,7 @@ module.exports = {
   generateInventarioXlsx,
   generateChamadosXlsx,
   generateImpressaoXlsx,
+  generateHistoricoXlsx,
   monthlyPages,
   generateQr
 };

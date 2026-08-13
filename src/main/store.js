@@ -46,7 +46,11 @@ function defaultDb() {
       alertOfflineMin: 5, // alerta quando máquina cair por X minutos (0 = desligado)
       diskAlertPct: 90, // alerta de disco quase cheio (0 = desligado)
       fornecedorWhats: '', // WhatsApp da FG Copiadora (fornecedor de toner/manutenção)
-      fornecedorNome: 'FG Copiadora'
+      fornecedorNome: 'FG Copiadora',
+      // Sai da sessão do operador após X minutos sem uso (0 = nunca).
+      // Num PC partilhado, sem isto tudo o que os colegas fizerem sai no nome
+      // de quem abriu a app de manhã — a auditoria viraria ficção.
+      autoLogoutMin: 10
     }
   };
 }

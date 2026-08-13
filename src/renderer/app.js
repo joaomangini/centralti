@@ -278,6 +278,7 @@ async function exigirLoginSeNecessario() {
         Auth.operador = r.operador;
         back.remove();
         atualizarBarraOperador();
+        armarLogoutAutomatico();
         resolve();
         return;
       }
@@ -292,6 +293,52 @@ async function exigirLoginSeNecessario() {
       if (e.key === 'Enter') tentar();
     });
   });
+}
+
+/**
+ * Sai da sessão sozinho após um tempo sem uso.
+ *
+ * Num PC partilhado, sem isto a auditoria é ficção: quem abre a app de manhã
+ * fica a "assinar" tudo o que os colegas fizerem no resto do dia. Só liga
+ * quando há operadores cadastrados; 0 nas Configurações desliga.
+ */
+const Inatividade = { timer: null, ligado: false };
+
+function armarLogoutAutomatico() {
+  const min = Number(State.settings && State.settings.autoLogoutMin);
+  desarmarLogoutAutomatico();
+  if (!Auth.exigeLogin || !Auth.operador || !(min > 0)) return;
+
+  const reiniciar = () => {
+    clearTimeout(Inatividade.timer);
+    Inatividade.timer = setTimeout(async () => {
+      // não interrompe alguém a meio de um formulário aberto
+      if (document.querySelector('.modal-backdrop')) return reiniciar();
+      await window.api.auth.logout();
+      Auth.operador = null;
+      atualizarBarraOperador();
+      desarmarLogoutAutomatico();
+      await exigirLoginSeNecessario();
+      navigate(State.view);
+    }, min * 60000);
+  };
+
+  ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach((ev) =>
+    document.addEventListener(ev, reiniciar, { passive: true })
+  );
+  Inatividade.ligado = reiniciar;
+  reiniciar();
+}
+
+function desarmarLogoutAutomatico() {
+  clearTimeout(Inatividade.timer);
+  Inatividade.timer = null;
+  if (Inatividade.ligado) {
+    ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach((ev) =>
+      document.removeEventListener(ev, Inatividade.ligado)
+    );
+    Inatividade.ligado = false;
+  }
 }
 
 /** Mostra na barra lateral quem está usando o app (e permite trocar). */
@@ -2600,6 +2647,7 @@ function renderRelatorios(root) {
     ['chamados', 'Chamados'],
     ['impressao', 'Impressão'],
     ['consumo', 'Consumo de toner'],
+    ['historico', 'Histórico'],
     ['etiquetas', 'Etiquetas']
   ].forEach(([key, lbl]) => {
     const b = el('button', { class: Rel.seg === key ? 'active' : '' }, lbl);
@@ -2615,7 +2663,172 @@ function renderRelatorios(root) {
   else if (Rel.seg === 'chamados') renderRelChamados(root);
   else if (Rel.seg === 'impressao') renderRelImpressao(root);
   else if (Rel.seg === 'consumo') renderRelConsumo(root);
+  else if (Rel.seg === 'historico') renderRelHistorico(root);
   else renderRelEtiquetas(root);
+}
+
+/* ─── aba Histórico (auditoria: o que foi feito e por quem) ─── */
+
+const Hist = { dias: 30, autor: '', tipo: '', busca: '' };
+
+function histFiltrado() {
+  const corte = Hist.dias
+    ? new Date(Date.now() - Hist.dias * 86400000).toISOString()
+    : '0000-01-01';
+  const q = Hist.busca.trim().toLowerCase();
+
+  return (State.db.history || [])
+    .filter((h) => !h.ts || h.ts >= corte)
+    .filter((h) => !Hist.autor || (h.autor || '(não identificado)') === Hist.autor)
+    .filter((h) => !Hist.tipo || h.tipo === Hist.tipo)
+    .filter((h) => {
+      if (!q) return true;
+      return [h.tipo, h.alvo, h.setor, h.autor, h.descricao, h.titulo]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    })
+    .slice()
+    .sort((a, b) => (b.ts || '').localeCompare(a.ts || ''));
+}
+
+function renderRelHistorico(root) {
+  const todos = State.db.history || [];
+  const semAutor = todos.filter((h) => !h.autor).length;
+
+  // Com ano: esta aba mostra até 90 dias (ou tudo), então "12/03" seria ambíguo.
+  const fmtDH = (iso) =>
+    iso
+      ? new Date(iso).toLocaleString('pt-BR', {
+          day: '2-digit',
+          month: '2-digit',
+          year: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+      : '—';
+
+  root.appendChild(
+    el(
+      'p',
+      { class: 'muted' },
+      'Tudo o que foi feito no CentralTI — cadastros, remoções, pedidos ao fornecedor e ações ' +
+        'remotas — com o nome de quem fez.'
+    )
+  );
+
+  // Se ninguém está identificado, explica porquê em vez de mostrar "—" sem contexto.
+  if (semAutor === todos.length && todos.length) {
+    const aviso = el('div', { class: 'panel aviso-auditoria' });
+    aviso.innerHTML =
+      '<strong>Os registos ainda não têm nome.</strong><br>' +
+      '<span class="muted">Cadastre os operadores em Configurações → Operadores. ' +
+      'A partir daí o app pede PIN ao abrir e passa a registar quem fez cada ação. ' +
+      'O que já está no histórico continua sem identificação.</span>';
+    root.appendChild(aviso);
+  }
+
+  /* ---- filtros ---- */
+  const barra = el('div', { class: 'toolbar rel-print-hidden' });
+
+  const busca = el('input', { class: 'search', placeholder: 'Buscar…', type: 'search' });
+  busca.value = Hist.busca;
+  busca.oninput = () => {
+    Hist.busca = busca.value;
+    atualizar();
+  };
+  barra.appendChild(busca);
+
+  const selPeriodo = el('select');
+  [
+    [7, 'Últimos 7 dias'],
+    [30, 'Últimos 30 dias'],
+    [90, 'Últimos 90 dias'],
+    [0, 'Tudo']
+  ].forEach(([v, t]) => {
+    const o = el('option', { value: String(v) }, t);
+    if (Hist.dias === v) o.selected = true;
+    selPeriodo.appendChild(o);
+  });
+  selPeriodo.onchange = () => {
+    Hist.dias = Number(selPeriodo.value);
+    atualizar();
+  };
+  barra.appendChild(selPeriodo);
+
+  const autores = [...new Set(todos.map((h) => h.autor || '(não identificado)'))].sort();
+  const selAutor = el('select');
+  selAutor.appendChild(el('option', { value: '' }, 'Todas as pessoas'));
+  autores.forEach((a) => {
+    const o = el('option', { value: a }, esc(a));
+    if (Hist.autor === a) o.selected = true;
+    selAutor.appendChild(o);
+  });
+  selAutor.onchange = () => {
+    Hist.autor = selAutor.value;
+    atualizar();
+  };
+  barra.appendChild(selAutor);
+
+  const tipos = [...new Set(todos.map((h) => h.tipo).filter(Boolean))].sort();
+  const selTipo = el('select');
+  selTipo.appendChild(el('option', { value: '' }, 'Todas as ações'));
+  tipos.forEach((t) => {
+    const o = el('option', { value: t }, esc(t));
+    if (Hist.tipo === t) o.selected = true;
+    selTipo.appendChild(o);
+  });
+  selTipo.onchange = () => {
+    Hist.tipo = selTipo.value;
+    atualizar();
+  };
+  barra.appendChild(selTipo);
+
+  const expBtn = el(
+    'button',
+    { class: 'btn btn-primary' },
+    '<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Exportar Excel'
+  );
+  expBtn.onclick = async () => {
+    const r = await window.api.report.historico(histFiltrado());
+    if (r && r.ok) flashSaved('Histórico exportado');
+  };
+  barra.appendChild(expBtn);
+
+  root.appendChild(barra);
+
+  const painel = el('div', { class: 'panel' });
+  root.appendChild(painel);
+
+  function atualizar() {
+    const lista = histFiltrado();
+    painel.innerHTML = '';
+    painel.appendChild(
+      el('div', { class: 'muted' }, `Mostrando ${lista.length} de ${todos.length} registro(s)`)
+    );
+    if (!lista.length) {
+      painel.appendChild(el('p', { class: 'muted' }, 'Nada encontrado com esses filtros.'));
+      return;
+    }
+    const t = el('table', { class: 'tbl' });
+    t.innerHTML =
+      '<thead><tr><th>Data</th><th>Ação</th><th>Item</th><th>Setor</th><th>Quem fez</th><th>Detalhe</th></tr></thead>';
+    const b = el('tbody');
+    b.innerHTML = lista
+      .map(
+        (h) =>
+          `<tr><td>${esc(fmtDH(h.ts))}</td>
+           <td>${esc(h.tipo || '—')}</td>
+           <td><strong>${esc(h.alvo || '—')}</strong></td>
+           <td>${esc(h.setor) || '—'}</td>
+           <td>${h.autor ? esc(h.autor) : '<span class="muted">não identificado</span>'}</td>
+           <td>${esc(h.descricao || h.titulo || '—')}</td></tr>`
+      )
+      .join('');
+    t.appendChild(b);
+    painel.appendChild(t);
+  }
+
+  atualizar();
 }
 
 /* ─── aba Impressão (páginas por mês via contadores SNMP) ── */
@@ -3227,7 +3440,9 @@ function renderConfig(root) {
   bk.appendChild(actions);
   root.appendChild(bk);
 
-  renderOperadores(root);
+  // mkNumField é local desta função — passa-se explicitamente para o painel de
+  // operadores poder reutilizar o mesmo campo numérico.
+  renderOperadores(root, mkNumField);
 }
 
 /**
@@ -3235,7 +3450,7 @@ function renderConfig(root) {
  * é o que evita trancar instalações que já estão a funcionar. O aviso na tela
  * deixa isso explícito para quem cadastra o primeiro.
  */
-function renderOperadores(root) {
+function renderOperadores(root, mkNumField) {
   const box = el('div', { class: 'panel' });
   box.appendChild(el('h2', {}, 'Operadores (quem usa o app)'));
   const info = el('p', { class: 'muted' });
@@ -3243,6 +3458,12 @@ function renderOperadores(root) {
 
   const lista = el('div', { class: 'op-list' });
   box.appendChild(lista);
+
+  const linhaCfg = el('div', { class: 'row' });
+  linhaCfg.appendChild(
+    mkNumField('Sair sozinho após inatividade (min, 0 = nunca)', 'autoLogoutMin')
+  );
+  box.appendChild(linhaCfg);
 
   const addBtn = el('button', { class: 'btn btn-primary' }, '+ Novo operador');
   addBtn.addEventListener('click', () => {
