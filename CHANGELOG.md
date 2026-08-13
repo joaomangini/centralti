@@ -3,6 +3,18 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.5.2] — 2026-08-13
+
+### Corrigido
+
+- **Ações ficavam sem nome depois de cadastrar os operadores.** Ao cadastrar o
+  primeiro operador, o app passava a _exigir_ login mas não pedia o PIN até ser
+  reaberto. Nesse intervalo ninguém estava autenticado e tudo o que fosse feito
+  (inclusive abrir chamado de toner ou reparo) era gravado **sem identificação**,
+  em silêncio. Agora o PIN é pedido imediatamente após o cadastro.
+- **Remover o operador que estava logado não encerrava a sessão** — as ações
+  seguintes continuariam sendo gravadas no nome de alguém que já não existia.
+
 ## [0.5.1] — 2026-08-13
 
 ### Adicionado

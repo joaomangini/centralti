@@ -109,3 +109,77 @@ test('com operadores cadastrados mas ninguém logado, também não carimba', asy
   await ipc.invoke('db:setCollection', 'history', [{ id: 'c1', tipo: 'Chamado', alvo: 'IMP-1' }]);
   assert.equal(appState.store.getAll().history[0].autor, undefined);
 });
+
+/* -------- remoção de operador não pode deixar sessão "fantasma" -------- */
+
+const authIpc = require('../src/main/ipc/auth');
+
+function montarAuthIpc(operadores = []) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'centralti-authipc-'));
+  appState.store = new Store(dir);
+  appState.store.db.settings.operadores = operadores;
+  appState.auth = operators.createAuth(() => appState.store.getSettings().operadores || []);
+  const ipcMain = fakeIpcMain();
+  authIpc.register({ ipcMain: /** @type {any} */ (ipcMain) });
+  return ipcMain;
+}
+
+test('remover o operador que está logado encerra a sessão', async () => {
+  const ana = operators.criarOperador('Ana Paula', '4729');
+  const bruno = operators.criarOperador('Bruno Dias', '8351');
+  const ipc = montarAuthIpc([ana, bruno]);
+
+  appState.auth.login('4729');
+  assert.equal(appState.auth.autorAtual(), 'Ana Paula');
+
+  const r = await ipc.invoke('auth:removeOperator', ana.id);
+  assert.equal(r.ok, true);
+  assert.equal(
+    appState.auth.autorAtual(),
+    null,
+    'não pode continuar a gravar no nome de quem foi removido'
+  );
+});
+
+test('remover OUTRO operador não derruba quem está logado', async () => {
+  const ana = operators.criarOperador('Ana Paula', '4729');
+  const bruno = operators.criarOperador('Bruno Dias', '8351');
+  const ipc = montarAuthIpc([ana, bruno]);
+
+  appState.auth.login('4729');
+  await ipc.invoke('auth:removeOperator', bruno.id);
+  assert.equal(appState.auth.autorAtual(), 'Ana Paula');
+});
+
+test('remover o último operador volta ao modo sem login', async () => {
+  const ana = operators.criarOperador('Ana Paula', '4729');
+  const ipc = montarAuthIpc([ana]);
+  appState.auth.login('4729');
+
+  const r = await ipc.invoke('auth:removeOperator', ana.id);
+  assert.equal(r.restantes, 0);
+  assert.equal(appState.auth.status().exigeLogin, false, 'não pode trancar a app');
+  assert.equal(appState.auth.status().autenticado, true);
+});
+
+test('cadastrar o 1º operador faz o app passar a exigir login na hora', async () => {
+  const ipc = montarAuthIpc([]);
+  assert.equal(appState.auth.status().exigeLogin, false);
+
+  const r = await ipc.invoke('auth:addOperator', 'Ana Paula', '4729');
+  assert.equal(r.ok, true);
+  // é isto que a tela consulta logo após cadastrar, para pedir o PIN de imediato
+  const st = appState.auth.status();
+  assert.equal(st.exigeLogin, true);
+  assert.equal(st.autenticado, false, 'ninguém logado ainda -> a tela tem de pedir o PIN');
+});
+
+test('enquanto ninguém faz login depois do 1º cadastro, nada é carimbado', async () => {
+  const ipc = montarAuthIpc([]);
+  await ipc.invoke('auth:addOperator', 'Ana Paula', '4729');
+  assert.equal(
+    appState.auth.autorAtual(),
+    null,
+    'era exatamente esta janela que fazia registos ficarem sem nome'
+  );
+});

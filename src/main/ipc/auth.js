@@ -41,9 +41,15 @@ function register({ ipcMain }) {
     const restantes = lista.filter((o) => o.id !== id);
     if (restantes.length === lista.length) return { ok: false, error: 'Operador não encontrado.' };
     await appState.store.setSettings({ operadores: restantes });
-    // Removeu o último? Volta ao modo sem login, em vez de trancar a app.
-    if (!restantes.length) appState.auth.logout();
-    return { ok: true, restantes: restantes.length };
+
+    // Encerra a sessão se quem foi removido é justamente quem está logado —
+    // senão as ações seguintes continuariam a ser gravadas no nome de alguém
+    // que já não existe. E, se era o último, volta ao modo sem login em vez de
+    // deixar a app trancada.
+    const st = appState.auth.status();
+    if (!restantes.length || (st.operador && st.operador.id === id)) appState.auth.logout();
+
+    return { ok: true, restantes: restantes.length, deslogou: !appState.auth.autorAtual() };
   });
 }
 

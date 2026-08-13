@@ -3482,6 +3482,11 @@ function renderOperadores(root, mkNumField) {
         }
         close();
         flashSaved('Operador cadastrado');
+        // Passa a exigir login JÁ, sem esperar reiniciar o app. Sem isto, entre
+        // cadastrar o primeiro operador e reabrir o programa ninguém estava
+        // autenticado — e tudo o que fosse feito nesse intervalo ficava gravado
+        // SEM nome, silenciosamente.
+        await exigirLoginSeNecessario();
         navigate('config');
       }
     });
