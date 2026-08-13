@@ -257,10 +257,42 @@ app.whenReady().then(async () => {
     return;
   }
 
+  avisarSeBancoFoiRecuperado();
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0 && !appState.licenseWindow) createWindow();
   });
 });
+
+/**
+ * Se o banco estava corrompido no arranque, DIZ isso a quem está a usar.
+ * Sem este aviso a app abria silenciosamente vazia (ou com dados de ontem) e a
+ * pessoa concluía que perdera o inventário — recadastrava tudo, e a primeira
+ * gravação apagava de vez o ficheiro original.
+ */
+function avisarSeBancoFoiRecuperado() {
+  const r = appState.store && appState.store.recuperacao;
+  if (!r) return;
+
+  const detalhe = [
+    r.copiaDoCorrompido ? `Cópia do arquivo com problema: ${r.copiaDoCorrompido}` : null,
+    r.backupUsado ? `Backup utilizado: ${r.backupUsado}` : null
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const msg = r.backupUsado
+    ? 'O arquivo de dados estava danificado e foi restaurado a partir da cópia de segurança mais recente. Confira se o inventário está completo — alterações feitas depois dessa cópia podem faltar.'
+    : 'O arquivo de dados estava danificado e não havia cópia de segurança utilizável. O CentralTI abriu VAZIO. NÃO cadastre nada antes de falar com o suporte: os dados originais ainda podem ser recuperáveis.';
+
+  logger.error('[store] aviso de recuperação mostrado ao utilizador:', msg);
+  dialog.showMessageBoxSync(appState.mainWindow, {
+    type: r.backupUsado ? 'warning' : 'error',
+    title: 'Dados do CentralTI',
+    message: msg,
+    detail: detalhe || undefined
+  });
+}
 
 /** Inicia a aplicação propriamente dita (já com licença válida). */
 function startApp() {

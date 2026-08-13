@@ -3,7 +3,18 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
-## [Não publicado]
+## [0.5.0] — 2026-08-13
+
+### Corrigido (crítico — perda de dados)
+
+- **Arquivo de dados podia corromper** quando duas gravações aconteciam ao
+  mesmo tempo (o usuário salvando enquanto a leitura automática das impressoras
+  também salvava): as duas escreviam no mesmo arquivo temporário e o conteúdo
+  se misturava. As gravações passaram a ser enfileiradas.
+- **Banco danificado fazia o app abrir vazio, sem avisar** — e o primeiro
+  cadastro apagava de vez o arquivo original. Agora o app restaura sozinho a
+  partir da cópia de segurança mais recente e **avisa na tela** o que aconteceu;
+  não havendo backup utilizável, avisa para NÃO cadastrar nada antes do suporte.
 
 ### Adicionado
 

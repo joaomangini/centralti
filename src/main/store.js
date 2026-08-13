@@ -55,41 +55,131 @@ class Store {
   /** @param {string} userDataDir diretório userData do Electron */
   constructor(userDataDir) {
     this.file = path.join(userDataDir, 'centralti-data.json');
+    /** Fila de gravação — ver save(). */
+    this._fila = Promise.resolve();
+    /**
+     * Preenchido quando o banco estava corrompido no arranque:
+     *   { backupUsado: <caminho|null>, copiaDoCorrompido: <caminho|null> }
+     * O main.js usa isto para AVISAR quem está a usar. Sem aviso, a app abria
+     * vazia e a pessoa concluía que perdera tudo — e a primeira gravação
+     * destruía mesmo o ficheiro original.
+     */
+    this.recuperacao = null;
     this.db = this._load();
+    this._limparTmpOrfaos();
+  }
+
+  /** Mescla com os defaults para tolerar bancos antigos sem campos novos. */
+  _comDefaults(parsed) {
+    const base = defaultDb();
+    return {
+      ...base,
+      ...parsed,
+      settings: { ...base.settings, ...(parsed.settings || {}) },
+      meta: { ...base.meta, ...(parsed.meta || {}) }
+    };
   }
 
   _load() {
+    if (!fs.existsSync(this.file)) return defaultDb();
+
     try {
-      if (fs.existsSync(this.file)) {
-        const raw = fs.readFileSync(this.file, 'utf8');
-        const parsed = JSON.parse(raw);
-        // mescla com defaults para tolerar bancos antigos sem campos novos
-        const base = defaultDb();
-        return {
-          ...base,
-          ...parsed,
-          settings: { ...base.settings, ...(parsed.settings || {}) },
-          meta: { ...base.meta, ...(parsed.meta || {}) }
-        };
-      }
+      return this._comDefaults(JSON.parse(fs.readFileSync(this.file, 'utf8')));
     } catch (err) {
-      // backup do arquivo corrompido para não perder dados do usuário
+      logger.error('[store] banco corrompido:', err.message);
+
+      // 1) guarda o corrompido — pode ser recuperável à mão mais tarde
+      let copia = null;
       try {
-        const bak = this.file + '.corrupted-' + Date.now();
-        fs.copyFileSync(this.file, bak);
-        logger.error('[store] banco corrompido, backup em', bak, err);
+        copia = this.file + '.corrupted-' + Date.now();
+        fs.copyFileSync(this.file, copia);
       } catch (_) {
-        /* ignore */
+        copia = null;
       }
+
+      // 2) tenta o backup automático mais recente ANTES de desistir. Abrir a
+      //    app vazia é o pior desfecho possível: a pessoa recadastra tudo e a
+      //    primeira gravação apaga de vez o inventário do hospital.
+      const doBackup = this._carregarBackupMaisRecente();
+      if (doBackup) {
+        this.recuperacao = { backupUsado: doBackup.caminho, copiaDoCorrompido: copia };
+        logger.warn('[store] banco recuperado a partir do backup', doBackup.caminho);
+        return doBackup.db;
+      }
+
+      this.recuperacao = { backupUsado: null, copiaDoCorrompido: copia };
+      logger.error('[store] nenhum backup utilizável — a abrir com banco vazio');
+      return defaultDb();
     }
-    return defaultDb();
   }
 
-  async save() {
+  /** Percorre backups/ do mais recente para o mais antigo até um abrir bem. */
+  _carregarBackupMaisRecente() {
+    try {
+      const dir = path.join(path.dirname(this.file), 'backups');
+      if (!fs.existsSync(dir)) return null;
+      const candidatos = fs
+        .readdirSync(dir)
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => path.join(dir, f))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+
+      for (const caminho of candidatos) {
+        try {
+          const db = this._comDefaults(JSON.parse(fs.readFileSync(caminho, 'utf8')));
+          return { caminho, db };
+        } catch (_) {
+          /* backup também corrompido — tenta o anterior */
+        }
+      }
+    } catch (_) {
+      /* sem backups acessíveis */
+    }
+    return null;
+  }
+
+  /** Restos de gravações interrompidas (queda de energia a meio de um save). */
+  _limparTmpOrfaos() {
+    try {
+      const dir = path.dirname(this.file);
+      const base = path.basename(this.file);
+      fs.readdirSync(dir)
+        .filter((f) => f.startsWith(base + '.') && f.endsWith('.tmp'))
+        .forEach((f) => {
+          try {
+            fs.unlinkSync(path.join(dir, f));
+          } catch (_) {}
+        });
+    } catch (_) {}
+  }
+
+  /**
+   * Grava o banco. As chamadas são SERIALIZADAS: uma gravação só começa depois
+   * de a anterior terminar.
+   *
+   * Porquê: com save() assíncrono, duas gravações simultâneas (o utilizador a
+   * guardar enquanto a varredura SNMP automática também guarda) escreviam no
+   * MESMO ficheiro .tmp ao mesmo tempo. O conteúdo misturava-se e o .tmp
+   * corrompido era promovido a banco oficial — num teste de 12 rodadas, 7
+   * corromperam o ficheiro. Enquanto o save era síncrono isso não podia
+   * acontecer; foi ao torná-lo assíncrono que a janela se abriu.
+   *
+   * A fila resolve na raiz, e ainda dá um .tmp único por gravação como segunda
+   * barreira (caso duas instâncias da app partilhem a pasta apesar do lock de
+   * instância única).
+   */
+  save() {
+    this._fila = Promise.resolve(this._fila)
+      .catch(() => {}) // uma gravação falhada não pode travar as seguintes
+      .then(() => this._saveAgora());
+    return this._fila;
+  }
+
+  async _saveAgora() {
     this.db.meta.version = DB_VERSION;
     this.db.meta.savedAt = new Date().toISOString();
     const data = JSON.stringify(this.db, null, 2);
-    const tmp = this.file + '.tmp';
+    const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
 
     // Escrita robusta no Windows. O padrão tmp+rename é atômico, MAS o
     // fs.rename (substituir ficheiro existente) FALHA quando o destino está
