@@ -82,6 +82,7 @@ function generateChamadosXlsx(history) {
       'Impressora',
       'Setor',
       'Descrição',
+      'Quem registou',
       'Status',
       'Resolvido em',
       'Tempo (dias)'
@@ -93,7 +94,7 @@ function generateChamadosXlsx(history) {
     .forEach((h) => {
       const d = h.ts ? new Date(h.ts) : null;
       const res = h.resolvedAt ? new Date(h.resolvedAt) : null;
-      const dias = d && res ? Math.round(((res - d) / 86400000) * 10) / 10 : '';
+      const dias = d && res ? Math.round(((res.getTime() - d.getTime()) / 86400000) * 10) / 10 : '';
       rows.push([
         d ? d.toLocaleDateString('pt-BR') : '',
         d ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '',
@@ -101,6 +102,7 @@ function generateChamadosXlsx(history) {
         h.alvo || '',
         h.setor || '',
         h.descricao || '',
+        h.autor || '',
         h.status === 'resolvido' ? 'Resolvido' : 'Aberto',
         res ? res.toLocaleDateString('pt-BR') : '',
         dias
@@ -227,8 +229,19 @@ function generateImpressaoXlsx(db, months = 12) {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
+// Evita injeção de fórmula: célula de texto começando com =, +, -, @ (ou tab/CR)
+// é interpretada como fórmula por Excel/Sheets ao abrir o arquivo. Um valor
+// desses pode vir de um campo livre (nome, observações) digitado por qualquer
+// usuário do inventário, ou de um banco importado (db:import) — não é
+// confiável. Prefixar com aspas simples força o Excel a tratar como texto.
+function _sanitizeCell(v) {
+  if (typeof v !== 'string') return v;
+  return /^[=+\-@\t\r]/.test(v) ? "'" + v : v;
+}
+
 function _sheet(rows) {
-  const ws = XLSX.utils.aoa_to_sheet(rows);
+  const safeRows = rows.map((r) => r.map(_sanitizeCell));
+  const ws = XLSX.utils.aoa_to_sheet(safeRows);
   // largura automática: máximo de 40 chars por coluna
   ws['!cols'] = rows[0].map((_, ci) => ({
     wch: Math.min(

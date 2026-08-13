@@ -46,7 +46,7 @@ function flashSaved(msg = 'Salvo', extra = {}) {
 }
 
 function uid() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  return crypto.randomUUID();
 }
 
 const esc = (s) =>
@@ -197,6 +197,9 @@ async function boot() {
   const info = await window.api.appInfo();
   $('#appVersion').textContent = 'v' + info.version;
 
+  // Login por PIN — só entra em cena se houver operador cadastrado.
+  await exigirLoginSeNecessario();
+
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => navigate(btn.dataset.view));
   });
@@ -219,6 +222,101 @@ async function boot() {
 
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme === 'claro' ? 'claro' : 'escuro');
+}
+
+/* ------------------------ operador (login por PIN) ------------------------ */
+
+const Auth = { operador: null, exigeLogin: false };
+
+/**
+ * Pede o PIN quando há operadores cadastrados. Sem operadores, devolve logo —
+ * é o que mantém as instalações atuais funcionando sem pedir nada.
+ * O modal é propositalmente sem "Cancelar": ou entra, ou o app não abre.
+ */
+async function exigirLoginSeNecessario() {
+  let st;
+  try {
+    st = await window.api.auth.status();
+  } catch (_) {
+    return; // se a autenticação falhar, não trava o app
+  }
+  Auth.exigeLogin = !!st.exigeLogin;
+  Auth.operador = st.operador;
+  if (!st.exigeLogin || st.autenticado) {
+    atualizarBarraOperador();
+    return;
+  }
+
+  await new Promise((resolve) => {
+    const back = el('div', { class: 'modal-backdrop' });
+    const modal = el('div', { class: 'modal' });
+    modal.style.maxWidth = '380px';
+    modal.innerHTML = `
+      <div class="modal-head"><h3>Identifique-se</h3></div>
+      <div class="modal-body" style="display:block">
+        <p class="muted">Digite o seu PIN para usar o CentralTI. As ações ficam registadas em seu nome.</p>
+        <label class="field full"><span>PIN</span>
+          <input type="password" inputmode="numeric" autocomplete="off" id="pinInput" />
+        </label>
+        <p class="msg err" id="pinErr" style="display:none"></p>
+      </div>
+      <div class="modal-foot"></div>`;
+    const foot = modal.querySelector('.modal-foot');
+    const btn = el('button', { class: 'btn btn-primary' }, 'Entrar');
+    foot.appendChild(btn);
+    back.appendChild(modal);
+    document.body.appendChild(back);
+
+    const input = modal.querySelector('#pinInput');
+    const erro = modal.querySelector('#pinErr');
+    input.focus();
+
+    const tentar = async () => {
+      btn.disabled = true;
+      const r = await window.api.auth.login(input.value);
+      if (r && r.ok) {
+        Auth.operador = r.operador;
+        back.remove();
+        atualizarBarraOperador();
+        resolve();
+        return;
+      }
+      erro.textContent = (r && r.error) || 'Não foi possível entrar.';
+      erro.style.display = 'block';
+      input.value = '';
+      input.focus();
+      btn.disabled = false;
+    };
+    btn.onclick = tentar;
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') tentar();
+    });
+  });
+}
+
+/** Mostra na barra lateral quem está usando o app (e permite trocar). */
+function atualizarBarraOperador() {
+  const alvo = $('#appVersion');
+  if (!alvo || !alvo.parentElement) return;
+  let box = $('#operadorBox');
+  if (!Auth.operador) {
+    if (box) box.remove();
+    return;
+  }
+  if (!box) {
+    box = el('div', { class: 'operador-box', id: 'operadorBox' });
+    alvo.parentElement.insertBefore(box, alvo);
+  }
+  box.innerHTML = `<span class="operador-nome" title="Operador ativo">${esc(Auth.operador.nome)}</span>`;
+  const sair = el('button', { class: 'btn-link', title: 'Trocar de operador' }, 'trocar');
+  sair.onclick = async () => {
+    await window.api.auth.logout();
+    Auth.operador = null;
+    atualizarBarraOperador();
+    await exigirLoginSeNecessario();
+    navigate(State.view);
+  };
+  box.appendChild(sair);
 }
 
 function navigate(view) {
@@ -360,6 +458,11 @@ const SCHEMAS = {
     { name: 'host', label: 'Host (IP ou nome p/ monitorar)', placeholder: 'Ex.: 192.168.0.50' },
     { name: 'vncPorta', label: 'Porta VNC', placeholder: 'Padrão: 5900', default: '5900' },
     { name: 'vncSenha', label: 'Senha VNC', type: 'password', default: 'teste' },
+    {
+      name: 'mac',
+      label: 'MAC (para ligar pela rede)',
+      placeholder: 'Ex.: 00-1A-2B-3C-4D-5E'
+    },
     { name: 'usuario', label: 'Usuário' },
     { name: 'patrimonio', label: 'Patrimônio' },
     { name: 'obs', label: 'Observações', type: 'textarea', full: true }
@@ -507,6 +610,15 @@ function renderInventario(root) {
   novoBtn.onclick = () => openItemForm(Inv.seg);
   toolbar.appendChild(novoBtn);
 
+  // Importar do AD só faz sentido para máquinas (o AD não conhece impressoras
+  // nem toners do inventário).
+  if (Inv.seg === 'maquina') {
+    const adBtn = el('button', { class: 'btn' }, 'Importar do AD');
+    adBtn.title = 'Trazer as máquinas do domínio Windows (Active Directory)';
+    adBtn.onclick = () => importarDoAd(adBtn);
+    toolbar.appendChild(adBtn);
+  }
+
   root.appendChild(toolbar);
 
   const panel = el('div', { class: 'panel' });
@@ -607,6 +719,100 @@ function refreshTable() {
   });
   tbl.appendChild(tbody);
   panel.appendChild(tbl);
+}
+
+/**
+ * Traz as máquinas do domínio. Mostra só as que ainda NÃO estão no inventário e
+ * deixa escolher quais entram — importar tudo por cima apagaria/duplicaria o
+ * trabalho de quem cadastrou à mão.
+ */
+async function importarDoAd(btn) {
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'Consultando o domínio…';
+  let r;
+  try {
+    r = await window.api.adList();
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = original;
+  }
+
+  if (!r || !r.ok) {
+    alert((r && r.error) || 'Não foi possível consultar o Active Directory.');
+    return;
+  }
+  if (!r.novas.length) {
+    alert(
+      r.total
+        ? `O domínio tem ${r.total} máquina(s) e todas já estão no inventário.`
+        : 'Nenhuma máquina encontrada no domínio.'
+    );
+    return;
+  }
+
+  const back = el('div', { class: 'modal-backdrop' });
+  const modal = el('div', { class: 'modal' });
+  modal.style.maxWidth = '640px';
+  modal.innerHTML = `
+    <div class="modal-head"><h3>Importar do Active Directory</h3><button class="x" title="Fechar">&times;</button></div>
+    <div class="modal-body" style="display:block">
+      <p class="muted">${r.novas.length} máquina(s) no domínio ainda não estão no inventário${
+        r.jaExistem ? ` (${r.jaExistem} já estavam)` : ''
+      }. Escolha as que quer cadastrar:</p>
+      <div class="ad-list"></div>
+    </div>
+    <div class="modal-foot"></div>`;
+  const lista = modal.querySelector('.ad-list');
+  lista.innerHTML = r.novas
+    .map(
+      (c, i) =>
+        `<label class="ad-item"><input type="checkbox" data-i="${i}" checked />
+         <span><strong>${esc(c.nome)}</strong>${c.setor ? ` · ${esc(c.setor)}` : ''}
+         <small class="muted">${esc(c.host)}</small></span></label>`
+    )
+    .join('');
+
+  const foot = modal.querySelector('.modal-foot');
+  const cancelar = el('button', { class: 'btn' }, 'Cancelar');
+  const importar = el('button', { class: 'btn btn-primary' }, 'Importar selecionadas');
+  foot.appendChild(cancelar);
+  foot.appendChild(importar);
+  back.appendChild(modal);
+  document.body.appendChild(back);
+
+  const fechar = () => back.remove();
+  cancelar.onclick = fechar;
+  modal.querySelector('.x').onclick = fechar;
+
+  importar.onclick = async () => {
+    const escolhidas = [...lista.querySelectorAll('input:checked')].map(
+      (i) => r.novas[+i.dataset.i]
+    );
+    if (!escolhidas.length) return fechar();
+    escolhidas.forEach((c) => {
+      State.db.devices.push({
+        id: uid(),
+        tipo: 'maquina',
+        nome: c.nome,
+        setor: c.setor || '',
+        host: c.host || c.nome,
+        vncPorta: '5900',
+        vncSenha: 'teste',
+        usuario: '',
+        patrimonio: '',
+        obs: c.obs || '',
+        criadoEm: new Date().toISOString()
+      });
+    });
+    const ok = await saveCol('devices');
+    fechar();
+    if (ok) {
+      flashSaved(`${escolhidas.length} máquina(s) importada(s)`);
+      addHistory({ tipo: 'Importação', alvo: `${escolhidas.length} máquina(s) do AD` });
+      navigate('inventario');
+    }
+  };
 }
 
 function openItemForm(seg, item = null) {
@@ -1685,6 +1891,15 @@ function showCardMenu(x, y, device, card) {
       () => runAction(device, 'abort', 'Cancelar desligamento de')
     )
   );
+  // Ligar (Wake-on-LAN) fica por último porque é a única que serve com a
+  // máquina desligada — as de cima exigem que ela esteja no ar.
+  menu.appendChild(
+    item(
+      'Ligar (Wake-on-LAN)',
+      '<path d="M13 3h-2v10h2V3zm4.83 2.17l-1.42 1.42A6.92 6.92 0 0119 12a7 7 0 11-7-7v2a5 5 0 105 5 4.96 4.96 0 00-2.17-4.41z"/>',
+      () => wakeDevice(device)
+    )
+  );
 
   menu.style.left = '0px';
   menu.style.top = '0px';
@@ -1818,6 +2033,35 @@ async function runAction(device, type, label) {
     addHistory({ tipo: 'Ação remota', alvo: `${label} ${device.nome}` });
   } else {
     alert(`Falha ao ${label.toLowerCase()}: ${(r && r.err) || 'erro desconhecido'}`);
+  }
+}
+
+/**
+ * Liga a máquina pela rede (Wake-on-LAN). Diferente das outras ações remotas,
+ * esta serve justamente quando a máquina está DESLIGADA — por isso não exige
+ * host, só o MAC. O monitor aprende o MAC por WMI enquanto a máquina está
+ * ligada; se ainda não souber, dá para preencher no cadastro.
+ */
+async function wakeDevice(device) {
+  const mac = device.mac || (Mon.state[device.id] && Mon.state[device.id].mac);
+  if (!mac) {
+    alert(
+      `Não sei o endereço MAC de "${device.nome}".\n\n` +
+        'O MAC é descoberto sozinho enquanto a máquina está ligada, ' +
+        'ou pode ser preenchido no cadastro dela (Inventário › editar).'
+    );
+    return;
+  }
+  const r = await window.api.wake(mac);
+  if (r && r.ok) {
+    flashSaved('Sinal de ligar enviado');
+    addHistory({ tipo: 'Ação remota', alvo: `Ligar ${device.nome}` });
+  } else {
+    alert(
+      `Falha ao enviar o sinal: ${(r && r.error) || 'erro'}\n\n` +
+        'Lembre-se: o Wake-on-LAN precisa estar ativado na BIOS e na placa de rede ' +
+        'da máquina, e o sinal não atravessa roteadores (só vale na mesma rede).'
+    );
   }
 }
 
@@ -2438,20 +2682,23 @@ async function renderRelImpressao(root) {
     .map((m) => `<th>${esc(m.label)}</th>`)
     .join('')}<th>Total</th><th>Contador atual</th></tr></thead>`;
   const tb = el('tbody');
-  data.printers
+  // Monta tudo e atribui UMA vez: `innerHTML +=` dentro do laço reserializava
+  // e reparseava a tabela inteira a cada linha (custo quadrático).
+  tb.innerHTML = data.printers
     .slice()
     .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''))
-    .forEach((p) => {
+    .map((p) => {
       const meses = data.months
         .map((m) => {
           const v = p.byMonth[m.ym];
           return `<td>${v != null ? v.toLocaleString('pt-BR') : '—'}</td>`;
         })
         .join('');
-      tb.innerHTML += `<tr><td><strong>${esc(p.nome)}</strong></td><td>${esc(p.setor) || '—'}</td>${meses}
+      return `<tr><td><strong>${esc(p.nome)}</strong></td><td>${esc(p.setor) || '—'}</td>${meses}
         <td><strong>${p.hasAny ? p.total.toLocaleString('pt-BR') : '—'}</strong></td>
         <td>${p.lastCounter != null ? p.lastCounter.toLocaleString('pt-BR') : '—'}</td></tr>`;
-    });
+    })
+    .join('');
   tbl.appendChild(tb);
   panel.appendChild(tbl);
   root.appendChild(panel);
@@ -2529,7 +2776,7 @@ function renderRelChamados(root) {
 
   const tbl = el('table', { class: 'tbl' });
   tbl.innerHTML =
-    '<thead><tr><th>Data</th><th>Tipo</th><th>Impressora</th><th>Setor</th><th>Descrição</th><th>Status</th><th></th></tr></thead>';
+    '<thead><tr><th>Data</th><th>Tipo</th><th>Impressora</th><th>Setor</th><th>Descrição</th><th>Quem</th><th>Status</th><th></th></tr></thead>';
   const tb = el('tbody');
   chamados.forEach((h) => {
     const tipo =
@@ -2551,7 +2798,7 @@ function renderRelChamados(root) {
     }
 
     const tr = el('tr');
-    tr.innerHTML = `<td>${esc(fmtDH(h.ts))}</td><td>${tipo}</td><td><strong>${esc(h.alvo || '—')}</strong></td><td>${esc(h.setor) || '—'}</td><td>${esc(h.descricao || '—')}</td><td>${status}</td>
+    tr.innerHTML = `<td>${esc(fmtDH(h.ts))}</td><td>${tipo}</td><td><strong>${esc(h.alvo || '—')}</strong></td><td>${esc(h.setor) || '—'}</td><td>${esc(h.descricao || '—')}</td><td>${esc(h.autor || '—')}</td><td>${status}</td>
       <td>${aberto ? '<button class="icon-btn resolve" title="Marcar como resolvido"><svg viewBox="0 0 24 24"><path d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"/></svg></button>' : acao}</td>`;
     const rb = tr.querySelector('.resolve');
     if (rb) {
@@ -2623,9 +2870,12 @@ function renderRelInventario(root) {
     const t = el('table', { class: 'tbl' });
     t.innerHTML = `<thead><tr><th>Nome</th><th>Setor</th><th>Host</th><th>Usuário</th><th>Patrimônio</th></tr></thead>`;
     const b = el('tbody');
-    maq.forEach((d) => {
-      b.innerHTML += `<tr><td><strong>${esc(d.nome)}</strong></td><td>${esc(d.setor) || '—'}</td><td>${esc(d.host) || '—'}</td><td>${esc(d.usuario) || '—'}</td><td>${esc(d.patrimonio) || '—'}</td></tr>`;
-    });
+    b.innerHTML = maq
+      .map(
+        (d) =>
+          `<tr><td><strong>${esc(d.nome)}</strong></td><td>${esc(d.setor) || '—'}</td><td>${esc(d.host) || '—'}</td><td>${esc(d.usuario) || '—'}</td><td>${esc(d.patrimonio) || '—'}</td></tr>`
+      )
+      .join('');
     t.appendChild(b);
     p.appendChild(t);
     root.appendChild(p);
@@ -2637,9 +2887,12 @@ function renderRelInventario(root) {
     const t = el('table', { class: 'tbl' });
     t.innerHTML = `<thead><tr><th>Nome</th><th>Setor</th><th>Modelo</th><th>IP</th><th>Toner</th></tr></thead>`;
     const b = el('tbody');
-    imp.forEach((d) => {
-      b.innerHTML += `<tr><td><strong>${esc(d.nome)}</strong></td><td>${esc(d.setor) || '—'}</td><td>${esc(d.modelo) || '—'}</td><td>${esc(d.ip) || '—'}</td><td>${esc(d.tonerModelo) || '—'}</td></tr>`;
-    });
+    b.innerHTML = imp
+      .map(
+        (d) =>
+          `<tr><td><strong>${esc(d.nome)}</strong></td><td>${esc(d.setor) || '—'}</td><td>${esc(d.modelo) || '—'}</td><td>${esc(d.ip) || '—'}</td><td>${esc(d.tonerModelo) || '—'}</td></tr>`
+      )
+      .join('');
     t.appendChild(b);
     p.appendChild(t);
     root.appendChild(p);
@@ -2973,6 +3226,73 @@ function renderConfig(root) {
   actions.appendChild(impBtn);
   bk.appendChild(actions);
   root.appendChild(bk);
+
+  renderOperadores(root);
+}
+
+/**
+ * Gestão de operadores. Enquanto a lista está vazia, o app não pede PIN —
+ * é o que evita trancar instalações que já estão a funcionar. O aviso na tela
+ * deixa isso explícito para quem cadastra o primeiro.
+ */
+function renderOperadores(root) {
+  const box = el('div', { class: 'panel' });
+  box.appendChild(el('h2', {}, 'Operadores (quem usa o app)'));
+  const info = el('p', { class: 'muted' });
+  box.appendChild(info);
+
+  const lista = el('div', { class: 'op-list' });
+  box.appendChild(lista);
+
+  const addBtn = el('button', { class: 'btn btn-primary' }, '+ Novo operador');
+  addBtn.addEventListener('click', () => {
+    openModal({
+      title: 'Novo operador',
+      fields: [
+        { name: 'nome', label: 'Nome', required: true, placeholder: 'Ex.: Ana Paula' },
+        { name: 'pin', label: 'PIN (4 a 8 dígitos)', type: 'password', required: true }
+      ],
+      submitLabel: 'Cadastrar',
+      onSubmit: async (data, close) => {
+        const r = await window.api.auth.addOperator(data.nome, data.pin);
+        if (!r || !r.ok) {
+          alert((r && r.error) || 'Não foi possível cadastrar.');
+          return;
+        }
+        close();
+        flashSaved('Operador cadastrado');
+        navigate('config');
+      }
+    });
+  });
+  box.appendChild(addBtn);
+  root.appendChild(box);
+
+  window.api.auth.operators().then((ops) => {
+    info.textContent = ops.length
+      ? 'O app pede PIN ao abrir, e cada ação fica registada com o nome de quem a fez.'
+      : 'Nenhum operador cadastrado — o app abre sem pedir PIN e o histórico não identifica quem fez cada ação. Cadastre operadores para passar a exigir login.';
+    lista.innerHTML = '';
+    ops.forEach((o) => {
+      const linha = el('div', { class: 'op-item' }, `<span>${esc(o.nome)}</span>`);
+      const rm = el('button', { class: 'btn btn-sm' }, 'Remover');
+      rm.addEventListener('click', () => {
+        confirmDialog(`Remover o operador "${o.nome}"?`, async () => {
+          const r = await window.api.auth.removeOperator(o.id);
+          if (r && r.ok) {
+            flashSaved(
+              r.restantes ? 'Operador removido' : 'Removido — o app volta a abrir sem PIN'
+            );
+            navigate('config');
+          } else {
+            alert((r && r.error) || 'Não foi possível remover.');
+          }
+        });
+      });
+      linha.appendChild(rm);
+      lista.appendChild(linha);
+    });
+  });
 }
 
 /* ----------------------------- go ----------------------------- */

@@ -1,0 +1,26 @@
+{
+  // Checagem de tipos em JavaScript puro, via JSDoc — sem migrar para TypeScript.
+  // O alvo principal é a fronteira IPC: ~30 canais identificados por string solta
+  // entre preload.js, src/main/ipc/*.js e o renderer. Um erro de digitação no
+  // nome do canal só aparecia em runtime, com a funcionalidade morta em silêncio.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "lib": ["ES2022", "DOM"],
+    "checkJs": true,
+    "noEmit": true,
+    "allowJs": true,
+    "resolveJsonModule": true,
+    // Deliberadamente sem strict: o objetivo é pegar erro real (canal errado,
+    // função inexistente, argumento a mais), não obrigar a anotar tudo.
+    "strict": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true,
+    // Sem isto o checkJs entra pelo .js das dependências (net-snmp sozinho
+    // gerava ~600 erros que não são nossos e não podemos corrigir).
+    "maxNodeModuleJsDepth": 0
+  },
+  "include": ["main.js", "preload.js", "src/main/**/*.js", "test/**/*.js", "types/**/*.d.ts"],
+  "exclude": ["node_modules", "dist", "src/renderer"]
+}

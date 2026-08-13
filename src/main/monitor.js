@@ -1,17 +1,47 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const { validHost } = require('./validHost');
 
 const PING_TIMEOUT_MS = 2000;
+// Teto absoluto por ping, caso o processo trave (resolução de nome pendurada,
+// pipe bloqueado). O -w já cobre o caso normal; isto é só rede de segurança.
+const PING_HARD_TIMEOUT_MS = 5000;
 const WMI_TIMEOUT_MS = 10000;
 const WMI_CONCURRENCY = 4;
+// Cada ping é um processo do Windows. Sem teto, um parque de 200 máquinas
+// abria 200 processos de uma vez a cada ciclo (30 s por padrão) — o que
+// derrubava o desempenho da máquina do operador. Com 32 em paralelo e o
+// timeout de 2 s, 200 máquinas levam ~13 s no pior caso, ainda dentro do ciclo.
+const PING_CONCURRENCY = 32;
 
 function pingHost(host) {
   return new Promise((resolve) => {
+    // stderr vai para 'ignore' de propósito: um pipe de stderr que ninguém lê
+    // enche o buffer do SO e o processo filho BLOQUEIA a escrever nele. Como
+    // aqui não havia timeout, essa Promise nunca resolvia, o _tick() nunca
+    // terminava e o monitor congelava de vez (ficava preso em _ticking).
     const proc = spawn('ping', ['-n', '1', '-w', String(PING_TIMEOUT_MS), host], {
-      windowsHide: true
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore']
     });
     let out = '';
+    let settled = false;
+    const done = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      resolve(r);
+    };
+    // Rede de segurança: o ping já tem -w, mas resolução de nome travada podia
+    // esticar isto. Garante que a Promise SEMPRE resolve.
+    const guard = setTimeout(() => {
+      try {
+        proc.kill();
+      } catch (_) {}
+      done({ alive: false, latency: null });
+    }, PING_HARD_TIMEOUT_MS);
+
     proc.stdout.on('data', (d) => {
       out += d.toString();
     });
@@ -22,18 +52,14 @@ function pingHost(host) {
       const reply = /(?:tempo|time)\s*[=<]\s*(\d+)\s*ms/i.exec(out);
       const bad = /(inacess|unreachable|esgotad|timed out|expir)/i.test(out);
       const alive = code === 0 && !!reply && !bad;
-      resolve({ alive, latency: alive ? parseInt(reply[1], 10) : null });
+      done({ alive, latency: alive ? parseInt(reply[1], 10) : null });
     });
-    proc.on('error', () => resolve({ alive: false, latency: null }));
+    proc.on('error', () => done({ alive: false, latency: null }));
   });
 }
 
-function isValidHost(host) {
-  return typeof host === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9.\-_]{0,253}$/.test(host.trim());
-}
-
 function wmiQuery(host) {
-  if (!isValidHost(host)) return Promise.reject(new Error('host inválido'));
+  if (!validHost(host)) return Promise.reject(new Error('host inválido'));
   const h = host.trim();
   const cmd = [
     `$ErrorActionPreference='Stop';$s=$null;`,
@@ -62,10 +88,13 @@ function wmiQuery(host) {
   ].join('');
 
   return new Promise((resolve, reject) => {
+    // stderr ignorado: o script já captura os próprios erros (catch + exit 1).
+    // Um pipe de stderr sem leitor encheria e travaria o PowerShell — aqui o
+    // timeout resgataria, mas ao custo de 10 s por máquina a cada ciclo.
     const proc = spawn(
       'powershell',
       ['-NonInteractive', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
-      { windowsHide: true }
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
     );
     let out = '';
     proc.stdout.on('data', (d) => {
@@ -119,6 +148,7 @@ class Monitor {
     this._running = false;
     this._ticking = false;
     this._sem = new Semaphore(WMI_CONCURRENCY);
+    this._pingSem = new Semaphore(PING_CONCURRENCY);
   }
 
   start() {
@@ -160,6 +190,7 @@ class Monitor {
       const devices = (this.store.getAll().devices || []).filter(
         (d) => d.tipo === 'maquina' && d.host
       );
+      this._pruneState(devices);
       await Promise.all(devices.map((d) => this._checkDevice(d, force)));
       if (this.onUpdate) this.onUpdate(this.state);
     } finally {
@@ -171,13 +202,32 @@ class Monitor {
     }
   }
 
+  /**
+   * Descarta do state as máquinas que não estão mais no inventário (excluídas,
+   * ou que perderam o host). Sem isto o state só crescia: entradas de máquinas
+   * apagadas ficavam para sempre em memória E eram reenviadas ao renderer
+   * inteiras a cada ciclo.
+   */
+  _pruneState(devices) {
+    const vivos = new Set(devices.map((d) => d.id));
+    for (const id of Object.keys(this.state)) {
+      if (!vivos.has(id)) delete this.state[id];
+    }
+  }
+
   async _checkDevice(device, force = false) {
     const prev = this.state[device.id] || {};
     const now = new Date().toISOString();
     const entry = { ...prev, id: device.id, nome: device.nome, host: device.host, lastCheck: now };
 
     try {
-      const { alive, latency } = await pingHost(device.host);
+      await this._pingSem.acquire();
+      let alive, latency;
+      try {
+        ({ alive, latency } = await pingHost(device.host));
+      } finally {
+        this._pingSem.release();
+      }
       entry.online = alive;
       entry.latency = latency;
       this.state[device.id] = entry; // status já visível no ping (não espera o WMI)

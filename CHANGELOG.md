@@ -3,6 +3,48 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [Não publicado]
+
+### Adicionado
+
+- **Ligar máquina pela rede (Wake-on-LAN)**: completa as ações remotas — as
+  outras exigem a máquina ligada, esta é justamente para quando está desligada.
+  Novo campo "MAC" no cadastro e opção no menu do Monitoramento.
+- **Operadores com PIN e trilha de auditoria**: o histórico passa a registar
+  QUEM fez cada ação, não só o quê. É opt-in: enquanto nenhum operador for
+  cadastrado, o app abre sem pedir nada, exatamente como antes.
+- **Importação de máquinas do Active Directory**: traz a lista do domínio em vez
+  de cadastrar uma a uma. Mostra só as que ainda não estão no inventário e deixa
+  escolher quais entram — nunca sobrescreve cadastro existente.
+- **Atualização automática** (electron-updater), desligada até configurar a URL
+  de distribuição em `src/main/updater.js` e `package.json > build.publish`.
+- **Testes automatizados** (98) e **CI no GitHub Actions** com lint, formatação,
+  checagem de tipos, testes e auditoria semanal de dependências.
+
+### Corrigido
+
+- **Senhas VNC ficavam em texto puro** no banco, numa pasta que qualquer
+  utilizador Windows da máquina consegue ler. Agora AES-256-GCM com chave
+  protegida por DPAPI de máquina; senhas antigas são recifradas ao abrir.
+- **Injeção de fórmula nos relatórios Excel**: um nome de máquina começando por
+  `=`, `+`, `-` ou `@` era executado como fórmula ao abrir o arquivo.
+- **Licença nunca expirava** se a data de validade viesse malformada
+  (`Invalid Date` fazia a comparação dar sempre "não expirou").
+- **Prazo de carência da licença era burlável** editando um JSON ou atrasando o
+  relógio do Windows. O estado passou a ser selado com HMAC e o "agora" nunca
+  anda para trás.
+- **Monitor podia congelar de vez**: o `stderr` do ping não era lido e não havia
+  timeout — pipe cheio pendurava a verificação para sempre.
+- **Monitor não escalava**: disparava um `ping` por máquina, todos ao mesmo
+  tempo. Agora no máximo 32 em paralelo (parques menores não mudam em nada).
+- **Ponte VNC aceitava qualquer destino** e deixava túneis TCP abertos depois de
+  fechar a janela.
+- **Erros importantes eram invisíveis em produção**: cinco `console.error` do
+  processo principal (incluindo "banco corrompido") não iam para lado nenhum num
+  app empacotado. Agora vão para o log, com níveis.
+- Dependência `xlsx` desatualizada (prototype pollution e ReDoS) e código-fonte
+  distribuído fora do `asar`.
+
 ## [0.4.0] — 2026-06-11
 
 ### Adicionado
@@ -39,8 +81,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
   atendimento, e o dashboard avisa quantos chamados seguem abertos.
 - **Pendências mais úteis no dashboard**: toner baixo detectado por SNMP (com
   botão "Pedir toner") e chamados em aberto (com atalho para a lista).
-- **Backup automático do banco**: cópia diária em `backups/` (mantém as últimas
-  7) e cópia extra antes de qualquer importação — importar deixou de ser um
+- **Backup automático do banco**: cópia diária em `backups/` (mantém as últimas 7) e cópia extra antes de qualquer importação — importar deixou de ser um
   risco de perder tudo.
 
 ### Corrigido

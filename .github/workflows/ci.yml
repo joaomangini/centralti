@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Auditoria semanal: pega CVE nova em dependência sem precisar de commit.
+  # (Foi assim que o xlsx desatualizado passou despercebido por meses.)
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+jobs:
+  qualidade:
+    # windows-latest de propósito: o CentralTI é Windows-only e vários caminhos
+    # só se comportam de verdade aqui — DPAPI (senhas VNC), `reg query` do ID da
+    # máquina e os argumentos do ping. Testar no Linux daria um verde enganoso.
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20' # mesmo Node que vai dentro do Electron 33
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Formatação
+        run: npm run format:check
+
+      - name: Tipos (checkJs via JSDoc)
+        run: npm run typecheck
+
+      - name: Testes
+        run: npm test
+
+  seguranca:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+
+      # Só dependências de produção: o que sai no instalador do cliente.
+      # As de build (electron-builder etc.) não vão para a máquina do hospital.
+      - name: Auditoria das dependências de produção
+        run: npm audit --omit=dev --audit-level=high

@@ -26,7 +26,14 @@ module.exports = [
 
   // Processo principal / Node (CommonJS)
   {
-    files: ['main.js', 'preload.js', 'eslint.config.js', 'src/main/**/*.js', 'tools/**/*.js'],
+    files: [
+      'main.js',
+      'preload.js',
+      'eslint.config.js',
+      'src/main/**/*.js',
+      'tools/**/*.js',
+      'test/**/*.js'
+    ],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'commonjs',

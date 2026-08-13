@@ -20,6 +20,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const logger = require('./logger');
 
 const DB_VERSION = 1;
 
@@ -76,7 +77,7 @@ class Store {
       try {
         const bak = this.file + '.corrupted-' + Date.now();
         fs.copyFileSync(this.file, bak);
-        console.error('[store] banco corrompido, backup em', bak, err);
+        logger.error('[store] banco corrompido, backup em', bak, err);
       } catch (_) {
         /* ignore */
       }
@@ -84,22 +85,24 @@ class Store {
     return defaultDb();
   }
 
-  save() {
+  async save() {
     this.db.meta.version = DB_VERSION;
     this.db.meta.savedAt = new Date().toISOString();
     const data = JSON.stringify(this.db, null, 2);
     const tmp = this.file + '.tmp';
 
     // Escrita robusta no Windows. O padrão tmp+rename é atômico, MAS o
-    // fs.renameSync (substituir ficheiro existente) FALHA quando o destino está
+    // fs.rename (substituir ficheiro existente) FALHA quando o destino está
     // momentaneamente bloqueado por antivírus/indexador — comum em redes
     // corporativas/hospitalares. Antes disto, uma falha de rename perdia TODAS
     // as alterações silenciosamente ("zerava tudo" ao reiniciar).
-    // Estratégia: tenta o rename atômico (com retries p/ locks transitórios);
+    // Estratégia: tenta o rename atômico (com retries assíncronos p/ locks
+    // transitórios — sem bloquear a event loop do processo principal, que
+    // também atende IPC, o ping/WMI do monitor, a ponte VNC e o WhatsApp);
     // se persistir, faz fallback p/ escrita direta no ficheiro final.
     let wroteTmp = false;
     try {
-      fs.writeFileSync(tmp, data, 'utf8');
+      await fs.promises.writeFile(tmp, data, 'utf8');
       wroteTmp = true;
     } catch (_) {
       /* tenta direto abaixo */
@@ -109,11 +112,11 @@ class Store {
     if (wroteTmp) {
       for (let i = 0; i < 6; i++) {
         try {
-          fs.renameSync(tmp, this.file);
+          await fs.promises.rename(tmp, this.file);
           return this.db.meta.savedAt;
         } catch (e) {
           lastErr = e;
-          this._sleep(120);
+          await this._sleep(120);
         }
       }
     }
@@ -123,24 +126,22 @@ class Store {
     // já trata ficheiros corrompidos fazendo backup.
     for (let i = 0; i < 6; i++) {
       try {
-        fs.writeFileSync(this.file, data, 'utf8');
+        await fs.promises.writeFile(this.file, data, 'utf8');
         try {
-          if (wroteTmp) fs.unlinkSync(tmp);
+          if (wroteTmp) await fs.promises.unlink(tmp);
         } catch (_) {}
         return this.db.meta.savedAt;
       } catch (e) {
         lastErr = e;
-        this._sleep(120);
+        await this._sleep(120);
       }
     }
     throw lastErr || new Error('falha ao gravar dados');
   }
 
-  /** Pausa síncrona curta (ms) para esperar que um lock transitório liberte. */
+  /** Pausa assíncrona curta (ms) para esperar que um lock transitório liberte. */
   _sleep(ms) {
-    try {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-    } catch (_) {}
+    return new Promise((r) => setTimeout(r, ms));
   }
 
   getAll() {
@@ -153,7 +154,19 @@ class Store {
       throw new Error('coleção inválida: ' + name);
     }
     this.db[name] = Array.isArray(items) ? items : [];
+    if (name === 'history') this._pruneHistory();
     return this.save();
+  }
+
+  /**
+   * Mantém no máximo 12 meses de histórico.
+   * Entradas sem timestamp válido ficam ao final (não são descartadas).
+   */
+  _pruneHistory() {
+    const cut = new Date();
+    cut.setMonth(cut.getMonth() - 12);
+    const cutIso = cut.toISOString();
+    this.db.history = this.db.history.filter((h) => !h.ts || h.ts >= cutIso);
   }
 
   /**
@@ -196,9 +209,9 @@ class Store {
     return this.db.settings;
   }
 
-  setSettings(patch) {
+  async setSettings(patch) {
     this.db.settings = { ...this.db.settings, ...(patch || {}) };
-    this.save();
+    await this.save();
     return this.db.settings;
   }
 

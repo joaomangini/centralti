@@ -30,6 +30,16 @@ contextBridge.exposeInMainWorld('api', {
     return fn;
   },
 
+  // Operadores / login por PIN (quem fez cada ação)
+  auth: {
+    status: () => ipcRenderer.invoke('auth:status'),
+    login: (pin) => ipcRenderer.invoke('auth:login', pin),
+    logout: () => ipcRenderer.invoke('auth:logout'),
+    operators: () => ipcRenderer.invoke('auth:operators'),
+    addOperator: (nome, pin) => ipcRenderer.invoke('auth:addOperator', nome, pin),
+    removeOperator: (id) => ipcRenderer.invoke('auth:removeOperator', id)
+  },
+
   // Licenciamento
   license: {
     get: () => ipcRenderer.invoke('license:get'),
@@ -69,6 +79,12 @@ contextBridge.exposeInMainWorld('api', {
 
   // Ações remotas (reiniciar/desligar/abortar/mensagem)
   action: (type, host, opts) => ipcRenderer.invoke('action:run', type, host, opts),
+
+  // Wake-on-LAN — única ação que funciona com a máquina desligada
+  wake: (mac) => ipcRenderer.invoke('wol:wake', mac),
+
+  // Importação de máquinas do Active Directory (só leitura do domínio)
+  adList: () => ipcRenderer.invoke('ad:list'),
 
   // Relatórios & QR
   report: {

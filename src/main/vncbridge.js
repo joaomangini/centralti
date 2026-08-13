@@ -15,6 +15,7 @@ const http = require('http');
 const net = require('net');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
+const { validHost, validPort } = require('./validHost');
 
 const TOKEN_TTL_MS = 30000;
 
@@ -24,6 +25,7 @@ class VncBridge {
     this.wss = null;
     this.port = null;
     this.sessions = new Map(); // token -> { host, port }
+    this.live = new Set(); // conexões em curso -> { ws, tcp }, p/ derrubar no stop()
   }
 
   start() {
@@ -34,17 +36,30 @@ class VncBridge {
       this.wss.on('connection', (ws, req) => this._onConnection(ws, req));
       this.server.once('error', reject);
       this.server.listen(0, '127.0.0.1', () => {
-        this.port = this.server.address().port;
+        const addr = this.server.address(); // string só em socket unix; aqui é sempre TCP
+        this.port = typeof addr === 'object' && addr ? addr.port : null;
         resolve(this.port);
       });
     });
   }
 
-  /** Registra uma sessão e devolve a URL WebSocket para o noVNC. */
+  /**
+   * Registra uma sessão e devolve a URL WebSocket para o noVNC.
+   *
+   * Valida host e porta ANTES de subir o servidor: sem isto a ponte abria um
+   * túnel TCP para QUALQUER destino que lhe pedissem — incluindo endereços
+   * fora da rede do hospital — bastando um device com host adulterado (o
+   * inventário é importável de arquivo, ver db:import).
+   */
   async createSession(host, port) {
+    const h = String(host ?? '').trim();
+    if (!validHost(h)) throw new Error('host inválido');
+    const p = port === undefined || port === null || port === '' ? 5900 : port;
+    if (!validPort(p)) throw new Error('porta inválida');
+
     await this.start();
     const token = crypto.randomBytes(16).toString('hex');
-    this.sessions.set(token, { host: String(host).trim(), port: Number(port) || 5900 });
+    this.sessions.set(token, { host: h, port: Number(p) });
     setTimeout(() => this.sessions.delete(token), TOKEN_TTL_MS);
     return `ws://127.0.0.1:${this.port}/?token=${token}`;
   }
@@ -66,10 +81,13 @@ class VncBridge {
     this.sessions.delete(token); // uso único
 
     const tcp = net.connect(sess.port, sess.host);
+    const conn = { ws, tcp };
+    this.live.add(conn);
     let open = true;
     const closeAll = () => {
       if (!open) return;
       open = false;
+      this.live.delete(conn);
       try {
         tcp.destroy();
       } catch (_) {}
@@ -93,6 +111,18 @@ class VncBridge {
 
   stop() {
     this.sessions.clear();
+    // Derruba os túneis em curso. wss.close()/server.close() só param de
+    // ACEITAR conexões novas — as já estabelecidas seguiriam vivas, mantendo
+    // socket TCP aberto contra a máquina remota depois de fechar a janela.
+    for (const { ws, tcp } of this.live) {
+      try {
+        tcp.destroy();
+      } catch (_) {}
+      try {
+        ws.close();
+      } catch (_) {}
+    }
+    this.live.clear();
     if (this.wss) {
       try {
         this.wss.close();

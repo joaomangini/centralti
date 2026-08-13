@@ -5,6 +5,9 @@ out/
 .DS_Store
 Thumbs.db
 
+# Configuração local do Claude Code (não é do projeto)
+.claude/
+
 # Licenciamento — a chave PRIVADA e licenças de exemplo NUNCA vão para o Git
 tools/private-key.pem
 tools/*.pem

@@ -13,10 +13,7 @@
  */
 
 const { spawn } = require('child_process');
-
-function validHost(h) {
-  return typeof h === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9.\-_]{0,253}$/.test(h.trim());
-}
+const { validHost } = require('./validHost');
 
 function run(cmd, args) {
   return new Promise((resolve) => {
@@ -65,9 +62,24 @@ function abort(host) {
   return run('shutdown', ['/a', '/m', `\\\\${host.trim()}`]);
 }
 
-function message(host, text) {
-  if (!validHost(host)) return Promise.reject(new Error('host inválido'));
-  return run('msg', ['*', `/server:${host.trim()}`, String(text || '').slice(0, 255)]);
+/**
+ * A mensagem é o último argumento do msg.exe. Se começar com "/", o próprio
+ * msg.exe a interpreta como OPÇÃO (ex.: "/time:9999") em vez de texto —
+ * injeção de argumento, já que o texto vem digitado pelo operador. O spawn com
+ * array impede shell, mas não impede isto: quem separa opção de texto é o
+ * próprio executável. Removemos as barras iniciais.
+ */
+function sanitizeMessage(text) {
+  return String(text || '')
+    .replace(/^[\s/\\]+/, '')
+    .slice(0, 255);
 }
 
-module.exports = { restart, shutdown, abort, message, validHost };
+function message(host, text) {
+  if (!validHost(host)) return Promise.reject(new Error('host inválido'));
+  const msg = sanitizeMessage(text);
+  if (!msg) return Promise.reject(new Error('mensagem vazia'));
+  return run('msg', ['*', `/server:${host.trim()}`, msg]);
+}
+
+module.exports = { restart, shutdown, abort, message, validHost, sanitizeMessage };

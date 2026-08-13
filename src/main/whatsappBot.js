@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const pino = require('pino');
+const logger = require('./logger');
 
 let _bail = null;
 async function getBaileys() {
@@ -150,7 +151,7 @@ class WhatsAppBot {
           const errMsg = lastDisconnect && lastDisconnect.error && lastDisconnect.error.message;
           if (errMsg) {
             this.lastError = `Conexão fechada: ${errMsg} (código ${code})`;
-            console.error('[WhatsApp] close:', this.lastError);
+            logger.warn('[WhatsApp] close:', this.lastError);
           }
           this.status = 'disconnected';
           this.qr = null;
@@ -196,7 +197,7 @@ class WhatsAppBot {
     } catch (e) {
       this._starting = false;
       this.lastError = e.message || String(e);
-      console.error('[WhatsApp] start() threw:', e.message, e.stack);
+      logger.error('[WhatsApp] start() threw:', e.message, e.stack);
       this.status = 'disconnected';
       this.qr = null;
       this._emit();

@@ -21,6 +21,10 @@ function showState(lic) {
       box.classList.add('bad');
       box.textContent = lic.reason || 'Licença bloqueada pelo fornecedor.';
       break;
+    case 'unreachable':
+      box.classList.add('bad');
+      box.textContent = lic.reason || 'Não foi possível confirmar a licença on-line.';
+      break;
     case 'ok':
       box.classList.add('ok');
       box.textContent = 'Licença ativa.';

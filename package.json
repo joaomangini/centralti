@@ -9,6 +9,8 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "build": "electron-builder --win",
+    "test": "node --test",
+    "typecheck": "tsc -p jsconfig.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -27,11 +29,12 @@
     "@hapi/boom": "^10.0.1",
     "@novnc/novnc": "^1.7.0",
     "@whiskeysockets/baileys": "^7.0.0-rc13",
+    "electron-updater": "^6.8.9",
     "net-snmp": "^3.26.3",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
     "ws": "^8.21.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-latest/xlsx-latest.tgz"
   },
   "build": {
     "appId": "br.com.centralti",
@@ -60,7 +63,17 @@
       ],
       "language": "1046"
     },
-    "asar": false,
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://EXEMPLO-TROCAR/centralti/"
+      }
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/@whiskeysockets/baileys/**/*",
+      "node_modules/ws/**/*"
+    ],
     "files": [
       "main.js",
       "preload.js",
