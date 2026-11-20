@@ -9,6 +9,8 @@ const PING_TIMEOUT_MS = 2000;
 const PING_HARD_TIMEOUT_MS = 5000;
 const WMI_TIMEOUT_MS = 10000;
 const WMI_CONCURRENCY = 4;
+// Métricas WMI mais antigas que isto (último SUCESSO) são apagadas da UI.
+const WMI_STALE_MS = 5 * 60 * 1000;
 // Cada ping é um processo do Windows. Sem teto, um parque de 200 máquinas
 // abria 200 processos de uma vez a cada ciclo (30 s por padrão) — o que
 // derrubava o desempenho da máquina do operador. Com 32 em paralelo e o
@@ -16,12 +18,14 @@ const WMI_CONCURRENCY = 4;
 const PING_CONCURRENCY = 32;
 
 function pingHost(host) {
+  // Valida ANTES do spawn: um host como "-t" seria lido pelo ping como opção.
+  if (!validHost(host)) return Promise.resolve({ alive: false, latency: null });
   return new Promise((resolve) => {
     // stderr vai para 'ignore' de propósito: um pipe de stderr que ninguém lê
     // enche o buffer do SO e o processo filho BLOQUEIA a escrever nele. Como
     // aqui não havia timeout, essa Promise nunca resolvia, o _tick() nunca
     // terminava e o monitor congelava de vez (ficava preso em _ticking).
-    const proc = spawn('ping', ['-n', '1', '-w', String(PING_TIMEOUT_MS), host], {
+    const proc = spawn('ping', ['-n', '1', '-w', String(PING_TIMEOUT_MS), host.trim()], {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore']
     });
@@ -263,10 +267,15 @@ class Monitor {
           entry.ip = w.ip ?? null;
           entry.mac = w.mac ?? null;
           entry.wmiErr = null;
+          entry.lastWmiOk = now;
         } catch (e) {
           entry.wmiErr = e.message;
-          const age = prev.lastCheck ? Date.now() - new Date(prev.lastCheck).getTime() : Infinity;
-          if (age > 300000) {
+          // Mantém os últimos valores bons por até WMI_STALE_MS; depois apaga,
+          // para não mostrar CPU/RAM de horas atrás como se fossem atuais.
+          // Usa o último SUCESSO do WMI — não a última tentativa (lastCheck é
+          // renovado a cada ciclo, então a idade nunca passava de 5 min).
+          const lastOk = prev.lastWmiOk ? new Date(prev.lastWmiOk).getTime() : 0;
+          if (Date.now() - lastOk > WMI_STALE_MS) {
             entry.cpu = null;
             entry.ram = null;
             entry.disk = null;

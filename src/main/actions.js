@@ -31,6 +31,13 @@ function run(cmd, args) {
   });
 }
 
+// Atraso (segundos) do shutdown.exe: inteiro entre 0 e 600. Qualquer outra coisa
+// vira o padrão, para não passar lixo vindo do renderer ao utilitário do Windows.
+function safeDelay(v, padrao) {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 && n <= 600 ? String(n) : String(padrao);
+}
+
 function restart(host, { message = 'Reinicialização remota pelo CentralTI', delay = 10 } = {}) {
   if (!validHost(host)) return Promise.reject(new Error('host inválido'));
   return run('shutdown', [
@@ -38,7 +45,7 @@ function restart(host, { message = 'Reinicialização remota pelo CentralTI', de
     '/m',
     `\\\\${host.trim()}`,
     '/t',
-    String(delay),
+    safeDelay(delay, 10),
     '/c',
     String(message).slice(0, 120)
   ]);
@@ -51,7 +58,7 @@ function shutdown(host, { message = 'Desligamento remoto pelo CentralTI', delay 
     '/m',
     `\\\\${host.trim()}`,
     '/t',
-    String(delay),
+    safeDelay(delay, 10),
     '/c',
     String(message).slice(0, 120)
   ]);

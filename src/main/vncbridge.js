@@ -25,6 +25,7 @@ class VncBridge {
     this.wss = null;
     this.port = null;
     this.sessions = new Map(); // token -> { host, port }
+    this._ttlTimers = new Map(); // token -> timer de expiração
     this.live = new Set(); // conexões em curso -> { ws, tcp }, p/ derrubar no stop()
   }
 
@@ -60,7 +61,10 @@ class VncBridge {
     await this.start();
     const token = crypto.randomBytes(16).toString('hex');
     this.sessions.set(token, { host: h, port: Number(p) });
-    setTimeout(() => this.sessions.delete(token), TOKEN_TTL_MS);
+    this._ttlTimers.set(
+      token,
+      setTimeout(() => this._dropToken(token), TOKEN_TTL_MS)
+    );
     return `ws://127.0.0.1:${this.port}/?token=${token}`;
   }
 
@@ -78,7 +82,7 @@ class VncBridge {
       } catch (_) {}
       return;
     }
-    this.sessions.delete(token); // uso único
+    this._dropToken(token); // uso único
 
     const tcp = net.connect(sess.port, sess.host);
     const conn = { ws, tcp };
@@ -109,7 +113,16 @@ class VncBridge {
     ws.on('error', closeAll);
   }
 
+  // Remove o token e cancela o timer de expiração (não deixa timers pendurados).
+  _dropToken(token) {
+    clearTimeout(this._ttlTimers.get(token));
+    this._ttlTimers.delete(token);
+    this.sessions.delete(token);
+  }
+
   stop() {
+    this._ttlTimers.forEach((t) => clearTimeout(t));
+    this._ttlTimers.clear();
     this.sessions.clear();
     // Derruba os túneis em curso. wss.close()/server.close() só param de
     // ACEITAR conexões novas — as já estabelecidas seguiriam vivas, mantendo

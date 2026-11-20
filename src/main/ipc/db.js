@@ -60,8 +60,12 @@ function register({ ipcMain, app, dialog, dbForRenderer, vncPasswords, normalize
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
     if (canceled || !filePaths || !filePaths[0]) return { ok: false };
-    const raw = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
-    const norm = normalizeImport(raw);
+    let norm;
+    try {
+      norm = normalizeImport(JSON.parse(fs.readFileSync(filePaths[0], 'utf8')));
+    } catch (e) {
+      return { ok: false, err: 'arquivo inválido: ' + e.message };
+    }
     norm.devices = vncPasswords.encDevices(norm.devices); // cifra senhas VNC ao importar
     // a importação SUBSTITUI o banco — guarda o atual antes (recuperável em backups/)
     appState.store.backup('pre-import', 5);

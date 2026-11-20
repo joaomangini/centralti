@@ -3,6 +3,38 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.6.0] — 2026-11-20
+
+### Alterado
+
+- **Monitoramento reformulado por perfil (setor):** barra de perfis no topo; ao
+  escolher um perfil aparecem só as máquinas dele (com as telas ao vivo). Sem
+  perfil escolhido, um relatório geral com KPIs, gráficos de disponibilidade e
+  de uso médio (CPU/RAM) por perfil e uma tabela clicável.
+- **Visualizador VNC** maior e com botão **"Tamanho real"** (1:1, mais nítido).
+- **Estoque de toner** mostra quantos estão "em uso" por modelo.
+- Electron atualizado de 33 para **45.2.3**.
+- Janelas com **sandbox** do renderer ativado; navegação para fora do app, janelas
+  novas e pedidos de permissão (câmera, microfone…) bloqueados.
+- "Ver máquina" na aba Problemas também abre máquinas sem setor (perfil "Sem setor").
+
+### Corrigido
+
+- **Monitoramento:** CPU/RAM/disco de uma máquina cujo WMI passou a falhar nunca
+  eram apagados, porque a idade era medida pela última _tentativa_ e não pelo
+  último _sucesso_.
+- **Cadastro:** ao editar um registro, um campo esvaziado voltava ao valor padrão
+  (ex.: senha VNC `teste`).
+- **Inventário:** a busca casava com texto interno dos resultados SNMP (`[object Object]`).
+- **Estoque baixo:** Dashboard e Pendências usavam regras diferentes; agora ambos
+  contam só o que está "Em estoque".
+- **Ping:** host começando com `-` era lido pelo ping como opção; agora é validado antes.
+- **Ações remotas:** o atraso do `shutdown.exe` é validado (inteiro de 0 a 600 s).
+- **Importar backup:** arquivo JSON inválido agora mostra erro em vez de falhar em silêncio.
+- Timers pendurados na ponte VNC (tokens) e no envio do WhatsApp.
+- WhatsApp: o listener de eventos podia ficar órfão ao sair da aba rápido.
+- Escape de aspas simples no HTML gerado pela UI.
+
 ## [0.5.2] — 2026-08-13
 
 ### Corrigido

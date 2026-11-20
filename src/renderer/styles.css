@@ -1360,3 +1360,157 @@ table.tbl .actions {
 .aviso-auditoria {
   border-left: 4px solid var(--warn, #f59e0b);
 }
+
+/* ======================= 0.6.0 — monitoramento por perfil ======================= */
+
+/* gráficos: categorias (dataviz, validadas no fundo do painel) + status fixos */
+:root {
+  --viz-cpu: #3987e5;
+  --viz-ram: #d95926;
+  --viz-ok: #0ca30c;
+  --viz-crit: #d03b3b;
+}
+html[data-theme='claro'] {
+  --viz-cpu: #2a78d6;
+  --viz-ram: #eb6834;
+  --viz-ok: #0ca30c;
+  --viz-crit: #d03b3b;
+}
+
+/* perfis (setores): barra de chips no topo */
+.perfil-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.perfil-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.perfil-chip:hover {
+  border-color: var(--primary);
+}
+.perfil-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.perfil-chip .pc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex-shrink: 0;
+}
+.perfil-chip .pc-dot.ok {
+  background: var(--viz-ok);
+}
+.perfil-chip .pc-dot.warn {
+  background: var(--warn);
+}
+.perfil-chip .pc-dot.danger {
+  background: var(--viz-crit);
+}
+.perfil-chip .pc-meta {
+  font-weight: 500;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.perfil-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 4px 0 14px;
+}
+.perfil-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.perfil-head .muted {
+  font-size: 13px;
+}
+
+/* relatório de perfis: gráficos (SVG) */
+.perf-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 16px 0 20px;
+}
+@media (max-width: 1000px) {
+  .perf-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.perf-sub {
+  margin: -6px 0 10px;
+  font-size: 12px;
+}
+/* tamanho máximo: em tela maximizada o gráfico não cresce junto com o painel */
+.viz-svg {
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+  display: block;
+}
+.viz-mark {
+  cursor: default;
+  transition: opacity 0.12s;
+}
+.viz-mark:hover {
+  opacity: 0.8;
+}
+.viz-legend {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.viz-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.perfil-tbl td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.perfil-tbl th:not(:first-child) {
+  text-align: right;
+}
+.perfil-row {
+  cursor: pointer;
+}
+
+/* visualizador VNC maior (com o botão "Tamanho real") */
+.vnc-modal {
+  width: 96vw;
+  max-width: 96vw;
+  height: 92vh;
+  max-height: 96vh;
+}
+
+/* abas de Relatórios: espaço até os números que vêm logo abaixo */
+.rel-tabs {
+  margin-bottom: 20px;
+}

@@ -236,10 +236,17 @@ class WhatsAppBot {
     if (!jid) throw new Error('número do destinatário inválido');
     // Em rede instável, sendMessage pode pendurar (entrega a msg mas não resolve).
     // Limitamos a espera para não bloquear o renderer indefinidamente.
-    await Promise.race([
-      this.sock.sendMessage(jid, { text: String(text) }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout no envio')), 12000))
-    ]);
+    let timer = null;
+    try {
+      await Promise.race([
+        this.sock.sendMessage(jid, { text: String(text) }),
+        new Promise((_, rej) => {
+          timer = setTimeout(() => rej(new Error('timeout no envio')), 12000);
+        })
+      ]);
+    } finally {
+      clearTimeout(timer); // não deixa o timer pendurado após o envio concluir
+    }
     return { ok: true };
   }
 

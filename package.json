@@ -1,6 +1,6 @@
 {
   "name": "centralti",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "CentralTI - Plataforma unificada de inventário e monitoramento de TI hospitalar",
   "main": "main.js",
   "author": "joaomangini",
@@ -18,7 +18,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
-    "electron": "^33.0.0",
+    "electron": "45.2.3",
     "electron-builder": "^25.0.0",
     "eslint": "^9.39.4",
     "eslint-config-prettier": "^10.1.8",

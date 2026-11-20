@@ -505,6 +505,7 @@ async function runShoot() {
     ['inventario', 'Inv.seg="maquina"; navigate("inventario")', 900],
     ['inventario-impressora', 'Inv.seg="impressora"; navigate("inventario")', 900],
     ['inventario-toner', 'Inv.seg="toner"; navigate("inventario")', 900],
+    ['monitoramento-perfis', 'Mon.openGroup=null; navigate("monitoramento")', 1500],
     ['monitoramento', 'Mon.openGroup="Recepção"; navigate("monitoramento")', 3500],
     ['problemas', 'navigate("problemas")', 1500],
     ['relatorios-chamados', 'Rel.seg="chamados"; navigate("relatorios")', 1200],

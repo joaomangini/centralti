@@ -14,6 +14,19 @@ const path = require('path');
  *   onMainWindowClosed: () => void
  * }} deps
  */
+/**
+ * A UI é uma página local: nada de abrir janelas novas nem navegar para outro
+ * endereço dentro do app, e nenhuma permissão (câmera, microfone...) concedida.
+ * Links externos vão pelo IPC próprio (ex.: open:edge).
+ */
+function lockDown(win) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault();
+  });
+  win.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+}
+
 function createWindows({ BrowserWindow, appRoot, isDev, isShoot, appState, onMainWindowClosed }) {
   const iconPath = path.join(appRoot, 'assets', 'icon.png');
   const preloadPath = path.join(appRoot, 'preload.js');
@@ -32,11 +45,14 @@ function createWindows({ BrowserWindow, appRoot, isDev, isShoot, appState, onMai
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        // O preload só usa contextBridge/ipcRenderer, então roda no sandbox:
+        // se o renderer for comprometido, ele não alcança Node/sistema.
+        sandbox: true
       }
     });
 
     appState.mainWindow.setMenuBarVisibility(false);
+    lockDown(appState.mainWindow);
     appState.mainWindow.loadFile(path.join(appRoot, 'src', 'renderer', 'index.html'));
 
     if (isDev) {
@@ -61,10 +77,11 @@ function createWindows({ BrowserWindow, appRoot, isDev, isShoot, appState, onMai
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: true
       }
     });
     appState.licenseWindow.setMenuBarVisibility(false);
+    lockDown(appState.licenseWindow);
     appState.licenseWindow.loadFile(path.join(appRoot, 'src', 'renderer', 'activation.html'));
     appState.licenseWindow.webContents.on('did-finish-load', () => {
       if (appState.licenseWindow && !appState.licenseWindow.isDestroyed()) {

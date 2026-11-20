@@ -11,6 +11,9 @@ const State = {
   onLeave: null // cleanup da view atual (subscriptions, timers)
 };
 
+// Mesmo padrão do main (src/main/store.js → defaultDb). Usado quando não há tema salvo.
+const DEFAULT_THEME = 'claro';
+
 const TITLES = {
   dashboard: 'Dashboard',
   inventario: 'Inventário',
@@ -51,8 +54,8 @@ function uid() {
 
 const esc = (s) =>
   String(s ?? '').replace(
-    /[&<>"]/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
   );
 
 // Grava uma coleção e avisa o utilizador se falhar (em vez de perder em silêncio).
@@ -87,7 +90,23 @@ function addHistory(entry) {
 
 /* ----------------------------- Modal ----------------------------- */
 
-function openModal({ title, fields, values = {}, onSubmit, submitLabel = 'Salvar', onClose }) {
+// Valor inicial de um campo. Num cadastro existente vale o que está guardado,
+// inclusive vazio (senão um campo limpo voltaria ao padrão ao salvar). O padrão
+// só entra quando o campo não tem valor guardado (cadastro novo).
+function initialValue(f, values) {
+  const v = values[f.name] !== undefined ? values[f.name] : (f.default ?? '');
+  return v == null ? '' : String(v);
+}
+
+function openModal({
+  title,
+  message,
+  fields,
+  values = {},
+  onSubmit,
+  submitLabel = 'Salvar',
+  onClose
+}) {
   const back = el('div', { class: 'modal-backdrop' });
   const modal = el('div', { class: 'modal' });
 
@@ -96,23 +115,27 @@ function openModal({ title, fields, values = {}, onSubmit, submitLabel = 'Salvar
   head.appendChild(xBtn);
 
   const body = el('div', { class: 'modal-body' });
+  if (!fields.length) body.style.display = 'block'; // modal só de texto
+  if (message) body.appendChild(el('p', { class: 'muted' }, esc(message)));
+
   fields.forEach((f) => {
     const wrap = el('label', { class: 'field' + (f.full ? ' full' : '') });
     wrap.appendChild(el('span', { class: f.required ? 'req' : '' }, esc(f.label)));
     let input;
     if (f.type === 'select') {
       input = el('select');
+      const atual = initialValue(f, values);
       (f.options || []).forEach(([v, t]) => {
         const o = el('option', { value: v }, esc(t));
-        if ((values[f.name] ?? f.default ?? '') === v) o.selected = true;
+        if (atual === v) o.selected = true;
         input.appendChild(o);
       });
     } else if (f.type === 'textarea') {
       input = el('textarea');
-      input.value = values[f.name] || f.default || '';
+      input.value = initialValue(f, values);
     } else {
       input = el('input', { type: f.type || 'text' });
-      input.value = values[f.name] || f.default || '';
+      input.value = initialValue(f, values);
       if (f.placeholder) input.placeholder = f.placeholder;
     }
     input.name = f.name;
@@ -172,6 +195,7 @@ function openModal({ title, fields, values = {}, onSubmit, submitLabel = 'Salvar
 function confirmDialog(msg, onYes, onNo) {
   openModal({
     title: 'Confirmar',
+    message: msg,
     fields: [],
     submitLabel: 'Confirmar',
     onSubmit: (_d, close) => {
@@ -180,11 +204,6 @@ function confirmDialog(msg, onYes, onNo) {
     },
     onClose: onNo
   });
-  const body = document.querySelector('.modal-backdrop:last-child .modal-body');
-  if (body) {
-    body.style.display = 'block';
-    body.appendChild(el('p', { class: 'muted' }, esc(msg)));
-  }
 }
 
 /* ----------------------------- boot ----------------------------- */
@@ -192,7 +211,7 @@ function confirmDialog(msg, onYes, onNo) {
 async function boot() {
   State.db = await window.api.getAll();
   State.settings = await window.api.getSettings();
-  applyTheme(State.settings.theme || 'escuro');
+  applyTheme(State.settings.theme);
 
   const info = await window.api.appInfo();
   $('#appVersion').textContent = 'v' + info.version;
@@ -221,7 +240,8 @@ async function boot() {
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme === 'claro' ? 'claro' : 'escuro');
+  const t = theme === 'claro' || theme === 'escuro' ? theme : DEFAULT_THEME;
+  document.documentElement.setAttribute('data-theme', t);
 }
 
 /* ------------------------ operador (login por PIN) ------------------------ */
@@ -404,15 +424,8 @@ function renderDashboard(root) {
   const tonersEstoque = toners.filter(
     (t) => t.status === 'Em estoque' || t.status === 'Em uso'
   ).length;
-  const low = State.settings.lowStockThreshold ?? 2;
-
-  const porModelo = {};
-  toners.forEach((t) => {
-    if (t.status === 'Descartado') return;
-    const key = `${t.marca || ''} ${t.modelo || ''}`.trim() || '—';
-    porModelo[key] = (porModelo[key] || 0) + 1;
-  });
-  const baixos = Object.entries(porModelo).filter(([, q]) => q < low).length;
+  // Mesma regra das Pendências: estoque = só toners "Em estoque".
+  const baixos = modelosComEstoqueBaixo().length;
 
   const cards = [
     {
@@ -555,11 +568,38 @@ function invFiltered() {
   return invItems(seg).filter((it) => {
     if (Inv.setor && (it.setor || '') !== Inv.setor) return false;
     if (!q) return true;
-    // não varre campos sensíveis (ex.: senha VNC)
+    // só campos de texto/número: não varre a senha VNC nem objetos internos
+    // (ex.: o resultado SNMP, que viraria "[object Object]" e casaria com "object").
     return Object.entries(it).some(
-      ([k, v]) => k !== 'vncSenha' && String(v).toLowerCase().includes(q)
+      ([k, v]) =>
+        k !== 'vncSenha' &&
+        v !== null &&
+        typeof v !== 'object' &&
+        String(v).toLowerCase().includes(q)
     );
   });
+}
+
+/* ----------------------------- Estoque de toner ----------------------------- */
+
+// Contagem por modelo (toners não descartados). "estoque" = só 'Em estoque';
+// "emUso" = instalados agora. Modelos só com toners "Em uso" aparecem com estoque 0.
+function stockByModel() {
+  const map = {};
+  State.db.toners.forEach((t) => {
+    if (t.status === 'Descartado') return;
+    const key = `${t.marca || ''} ${t.modelo || ''}`.trim() || '—';
+    const m = (map[key] = map[key] || { estoque: 0, emUso: 0 });
+    if (t.status === 'Em estoque') m.estoque++;
+    else if (t.status === 'Em uso') m.emUso++;
+  });
+  return map;
+}
+
+// Modelos abaixo do mínimo configurado (usado pelo Dashboard e pelas Pendências).
+function modelosComEstoqueBaixo() {
+  const low = State.settings.lowStockThreshold ?? 2;
+  return Object.entries(stockByModel()).filter(([, m]) => m.estoque < low);
 }
 
 function renderInventario(root) {
@@ -1423,11 +1463,13 @@ async function renderWhatsapp(root) {
     }
   };
 
-  await render(await window.api.whatsapp.status());
+  // Registra o listener e o cleanup ANTES do await: se o utilizador sair da aba
+  // enquanto o status ainda está a ser lido, o listener não fica órfão.
   const listener = window.api.whatsapp.onEvent((st) => render(st));
   State.onLeave = () => {
     window.api.whatsapp.offEvent(listener);
   };
+  render(await window.api.whatsapp.status());
 }
 
 /* --------------------- Pendências & estoque de toner --------------------- */
@@ -1436,19 +1478,12 @@ function computePendencias() {
   const pend = [];
   const low = State.settings.lowStockThreshold ?? 2;
 
-  const porModelo = {};
-  State.db.toners.forEach((t) => {
-    if (t.status !== 'Em estoque') return;
-    const key = `${t.marca || ''} ${t.modelo || ''}`.trim() || '—';
-    porModelo[key] = (porModelo[key] || 0) + 1;
-  });
-  Object.entries(porModelo).forEach(([modelo, q]) => {
-    if (q < low)
-      pend.push({
-        crit: q === 0,
-        txt: `Estoque baixo: ${modelo}`,
-        sub: `${q} em estoque (mínimo ${low})`
-      });
+  modelosComEstoqueBaixo().forEach(([modelo, m]) => {
+    pend.push({
+      crit: m.estoque === 0,
+      txt: `Estoque baixo: ${modelo}`,
+      sub: `${m.estoque} em estoque (mínimo ${low})`
+    });
   });
 
   State.db.devices
@@ -1529,26 +1564,21 @@ function renderPendencias(root) {
 }
 
 function renderTonerStock(root) {
-  const porModelo = {};
-  State.db.toners.forEach((t) => {
-    if (t.status === 'Descartado') return;
-    const key = `${t.marca || ''} ${t.modelo || ''}`.trim() || '—';
-    porModelo[key] = (porModelo[key] || 0) + 1;
-  });
-  const entries = Object.entries(porModelo).sort((a, b) => a[0].localeCompare(b[0]));
+  const entries = Object.entries(stockByModel()).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
   if (!entries.length) return;
   const low = State.settings.lowStockThreshold ?? 2;
 
   const panel = el('div', { class: 'panel' });
   panel.appendChild(el('h2', {}, 'Estoque de toner por modelo'));
   const grid = el('div', { class: 'stock-grid' });
-  entries.forEach(([modelo, q]) => {
+  entries.forEach(([modelo, m]) => {
     grid.appendChild(
       el(
         'div',
-        { class: 'stock-item' + (q < low ? ' low' : '') },
+        { class: 'stock-item' + (m.estoque < low ? ' low' : '') },
         `
-      <div class="qtd">${q}</div><div class="nome">${esc(modelo)}</div>
+      <div class="qtd">${m.estoque}</div><div class="nome">${esc(modelo)}</div>
+      ${m.emUso ? `<div class="nome">${m.emUso} em uso</div>` : ''}
     `
       )
     );
@@ -1565,7 +1595,8 @@ const Mon = {
   _timer: null,
   _nextTick: null,
   search: '',
-  openGroup: null, // setor aberto (accordion) — só ele transmite ao vivo
+  openGroup: null, // perfil (setor) selecionado; null = relatório geral. Só ele transmite ao vivo
+  _search: null, // input de busca (desabilitado na visão geral)
   live: new Map() // deviceId -> RFB ao vivo
 };
 
@@ -1577,20 +1608,6 @@ function fmtTime(iso) {
 
 function monMachines() {
   return State.db.devices.filter((d) => d.tipo === 'maquina');
-}
-
-function monGroups() {
-  const q = Mon.search.toLowerCase();
-  const list = monMachines().filter(
-    (d) =>
-      d.host && (!q || (d.nome + ' ' + (d.setor || '') + ' ' + d.host).toLowerCase().includes(q))
-  );
-  const g = {};
-  list.forEach((d) => {
-    const s = d.setor || 'Sem setor';
-    (g[s] = g[s] || []).push(d);
-  });
-  return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
 }
 
 function buildMonCard(device) {
@@ -1713,6 +1730,12 @@ function updateCard(card, entry) {
 
 /* --------------------- telas ao vivo (VNC viewOnly) --------------------- */
 
+// Sem senha cadastrada não enviamos credencial: o noVNC dispara "credentialsrequired"
+// e a tela pede a senha (em vez de tentar uma senha vazia e falhar).
+function vncCredenciais(device) {
+  return device.vncSenha ? { password: device.vncSenha } : {};
+}
+
 function startLive(device, container, card) {
   if (!device.host) return;
   if (!window.RFB) {
@@ -1739,9 +1762,7 @@ function startLive(device, container, card) {
         screen.style.width = (container.offsetWidth || 280) + 'px';
         screen.style.height = (container.offsetHeight || 180) + 'px';
 
-        const rfb = new window.RFB(screen, url, {
-          credentials: { password: device.vncSenha || '' }
-        });
+        const rfb = new window.RFB(screen, url, { credentials: vncCredenciais(device) });
         rfb.viewOnly = true;
         rfb.scaleViewport = true;
         rfb.background = '#000';
@@ -2159,6 +2180,12 @@ function openVncViewer(device) {
   head.appendChild(el('span', { class: 'vnc-title' }, esc(device.nome)));
   head.appendChild(status);
   const tools = el('div', { class: 'vnc-tools' });
+  const zoomBtn = el(
+    'button',
+    { class: 'btn', title: 'Mostra a tela sem reduzir: fica mais nítida, com barra de rolagem' },
+    'Tamanho real'
+  );
+  tools.appendChild(zoomBtn);
   tools.appendChild(cadBtn);
   tools.appendChild(closeBtn);
   head.appendChild(tools);
@@ -2192,7 +2219,8 @@ function openVncViewer(device) {
 
   let rfb = null,
     connected = false,
-    timer = null;
+    timer = null,
+    modoReal = false;
   const cleanup = () => {
     if (timer) clearTimeout(timer);
     try {
@@ -2212,11 +2240,18 @@ function openVncViewer(device) {
   window.api.vnc
     .open(device.host, device.vncPorta)
     .then(({ url }) => {
-      rfb = new window.RFB(canvasHost, url, {
-        credentials: { password: device.vncSenha || '' }
-      });
+      rfb = new window.RFB(canvasHost, url, { credentials: vncCredenciais(device) });
       rfb.scaleViewport = true;
       rfb.background = '#000';
+
+      // Alterna entre ajustar à janela (reduz, pode borrar) e tamanho real (1:1, nítido).
+      zoomBtn.onclick = () => {
+        if (!rfb) return;
+        modoReal = !modoReal;
+        rfb.scaleViewport = !modoReal;
+        canvasHost.style.overflow = modoReal ? 'auto' : 'hidden';
+        zoomBtn.textContent = modoReal ? 'Ajustar à tela' : 'Tamanho real';
+      };
 
       rfb.addEventListener('connect', () => {
         connected = true;
@@ -2282,11 +2317,117 @@ function openVncViewer(device) {
     });
 }
 
-function buildGroups(wrap) {
+/* ----- perfis (setores): chips, relatório geral e perfil selecionado ----- */
+
+// Perfil = setor. Máquina sem setor cai em "Sem setor".
+function monPerfis() {
+  const g = {};
+  monMachines().forEach((d) => {
+    const s = d.setor || 'Sem setor';
+    (g[s] = g[s] || []).push(d);
+  });
+  return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+}
+
+// Números de um conjunto de máquinas. online/offline contam só máquinas com host
+// (as monitoradas); as que ainda não foram verificadas entram em "aguardando".
+function monStats(list) {
+  const monitoradas = list.filter((d) => d.host);
+  const cpu = [],
+    ram = [];
+  let on = 0,
+    off = 0,
+    discoCritico = 0;
+  monitoradas.forEach((d) => {
+    const e = Mon.state[d.id];
+    if (!e || !e.lastCheck) return;
+    if (!e.online) {
+      off++;
+      return;
+    }
+    on++;
+    if (e.cpu != null) cpu.push(e.cpu);
+    if (e.ram != null) ram.push(e.ram);
+    if (e.diskFree != null && e.diskFree < 10) discoCritico++;
+  });
+  const media = (a) => (a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length) : null);
+  return {
+    total: list.length,
+    comHost: monitoradas.length,
+    on,
+    off,
+    aguardando: monitoradas.length - on - off,
+    cpu: media(cpu),
+    ram: media(ram),
+    discoCritico
+  };
+}
+
+// Cor de saúde do perfil: tudo online = verde; parte offline = amarelo; tudo offline = vermelho.
+function saudePerfil(st) {
+  if (!st.on && !st.off) return '';
+  if (st.off === 0) return 'ok';
+  if (st.on === 0) return 'danger';
+  return 'warn';
+}
+
+// Abrevia nomes longos nos gráficos (o nome completo fica no tooltip).
+function abrevia(texto, max) {
+  const s = String(texto);
+  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+}
+
+function validarPerfilAberto() {
+  if (Mon.openGroup && !monPerfis().some(([s]) => s === Mon.openGroup)) Mon.openGroup = null;
+}
+
+function selecionarPerfil(setor) {
+  stopAllLive();
+  Mon.openGroup = setor;
+  renderMonChips();
+  renderMonContent();
+  updateMonSearchState();
+}
+
+function updateMonSearchState() {
+  const s = Mon._search;
+  if (!s) return;
+  s.disabled = !Mon.openGroup;
+  s.placeholder = Mon.openGroup
+    ? `Buscar máquina em ${Mon.openGroup}…`
+    : 'Escolha um perfil para buscar';
+}
+
+// Barra de perfis no topo: "Visão geral" + um chip por setor.
+function renderMonChips() {
+  const box = document.getElementById('monChips');
+  if (!box) return;
+  validarPerfilAberto();
+  box.innerHTML = '';
+  const addChip = (label, st, active, onClick) => {
+    const meta = st.comHost ? `${st.on}/${st.comHost} online` : 'sem host';
+    const b = el(
+      'button',
+      { class: 'perfil-chip' + (active ? ' active' : '') },
+      `<span class="pc-dot ${saudePerfil(st)}"></span><span>${esc(label)}</span><span class="pc-meta">${meta}</span>`
+    );
+    b.onclick = onClick;
+    box.appendChild(b);
+  };
+  addChip('Visão geral', monStats(monMachines()), !Mon.openGroup, () => selecionarPerfil(null));
+  monPerfis().forEach(([setor, list]) =>
+    addChip(setor, monStats(list), Mon.openGroup === setor, () => selecionarPerfil(setor))
+  );
+}
+
+// Conteúdo: o perfil escolhido, ou o relatório geral se nenhum estiver selecionado.
+function renderMonContent() {
+  const wrap = document.getElementById('monGroups');
+  if (!wrap) return;
+  validarPerfilAberto();
   stopAllLive();
   wrap.innerHTML = '';
-  const machines = monMachines();
-  if (!machines.length) {
+  if (!monMachines().length) {
     wrap.appendChild(
       el(
         'div',
@@ -2298,51 +2439,16 @@ function buildGroups(wrap) {
     );
     return;
   }
-  const groups = monGroups();
-  if (!groups.length) {
-    wrap.appendChild(
-      el('div', { class: 'empty' }, '<p>Nenhuma máquina encontrada para a busca.</p>')
-    );
-  }
-  groups.forEach(([setor, list]) => {
-    const open = Mon.openGroup === setor;
-    const section = el('div', { class: 'mon-group' });
-    const head = el('div', { class: 'mon-group-head' + (open ? ' open' : '') });
-    head.innerHTML = `<span class="g-chev">${open ? '▼' : '▶'}</span>
-      <span class="g-name">${esc(setor)}</span>
-      <span class="g-meta" data-gsetor="${esc(setor)}">${list.length} máquina(s)</span>`;
-    head.onclick = () => {
-      Mon.openGroup = open ? null : setor;
-      buildGroups(wrap);
-      updateAllCards();
-    };
-    section.appendChild(head);
-    if (open) {
-      const grid = el('div', { class: 'mon-grid' });
-      list.forEach((d) => grid.appendChild(buildMonCard(d)));
-      section.appendChild(grid);
-    }
-    wrap.appendChild(section);
-  });
+  if (Mon.openGroup) renderMonPerfil(wrap, Mon.openGroup);
+  else renderMonRelatorio(wrap);
+}
 
-  const noHost = machines.filter((d) => !d.host);
-  if (noHost.length) {
-    const section = el('div', { class: 'mon-no-host' });
-    section.appendChild(el('h3', {}, `Sem host configurado (${noHost.length})`));
-    const listEl = el('div', { class: 'mon-no-host-list' });
-    noHost.forEach((d) =>
-      listEl.appendChild(
-        el(
-          'div',
-          { class: 'mon-no-host-item' },
-          `<strong>${esc(d.nome)}</strong>${d.setor ? esc(d.setor) : 'sem setor'}`
-        )
-      )
-    );
-    section.appendChild(listEl);
-    wrap.appendChild(section);
-  }
-  updateGroupSummaries();
+// Chamado a cada atualização do monitor. No perfil só atualiza os cards (preserva
+// as telas ao vivo); na visão geral redesenha o relatório.
+function onMonUpdate() {
+  renderMonChips();
+  if (Mon.openGroup) updateAllCards();
+  else renderMonContent();
 }
 
 // Atualiza telemetria/status sem recriar o DOM (preserva telas ao vivo).
@@ -2350,22 +2456,240 @@ function updateAllCards() {
   document
     .querySelectorAll('#monGroups .mon-card')
     .forEach((card) => updateCard(card, Mon.state[card.dataset.id]));
-  updateGroupSummaries();
 }
 
-function updateGroupSummaries() {
-  const map = Object.fromEntries(monGroups());
-  document.querySelectorAll('#monGroups [data-gsetor]').forEach((elx) => {
-    const list = map[elx.getAttribute('data-gsetor')] || [];
-    let on = 0,
-      off = 0;
-    list.forEach((d) => {
-      const e = Mon.state[d.id];
-      if (e && e.online) on++;
-      else if (e && e.lastCheck) off++;
-    });
-    elx.textContent = `${list.length} máquina(s) · ${on} online · ${off} offline`;
+// Máquinas de um perfil, com as telas ao vivo e as sem host listadas embaixo.
+function renderMonPerfil(wrap, setor) {
+  const list = monPerfis().find(([s]) => s === setor)[1];
+  const st = monStats(list);
+  wrap.appendChild(
+    el(
+      'div',
+      { class: 'perfil-head' },
+      `
+    <h2>${esc(setor)}</h2>
+    <span class="muted">${st.total} máquina(s) · ${st.on} online · ${st.off} offline${st.aguardando ? ` · ${st.aguardando} aguardando` : ''}</span>`
+    )
+  );
+
+  const q = Mon.search.toLowerCase();
+  const visiveis = list.filter(
+    (d) =>
+      d.host && (!q || (d.nome + ' ' + d.host + ' ' + (d.usuario || '')).toLowerCase().includes(q))
+  );
+  if (visiveis.length) {
+    const grid = el('div', { class: 'mon-grid' });
+    visiveis.forEach((d) => grid.appendChild(buildMonCard(d)));
+    wrap.appendChild(grid);
+  } else {
+    wrap.appendChild(
+      el(
+        'div',
+        { class: 'empty' },
+        `<p>${q ? 'Nenhuma máquina encontrada para a busca.' : 'Nenhuma máquina com host neste perfil.'}</p>`
+      )
+    );
+  }
+  appendSemHost(wrap, list);
+}
+
+function appendSemHost(wrap, machines) {
+  const semHost = machines.filter((d) => !d.host);
+  if (!semHost.length) return;
+  const section = el('div', { class: 'mon-no-host' });
+  section.appendChild(el('h3', {}, `Sem host configurado (${semHost.length})`));
+  const listEl = el('div', { class: 'mon-no-host-list' });
+  semHost.forEach((d) =>
+    listEl.appendChild(
+      el(
+        'div',
+        { class: 'mon-no-host-item' },
+        `<strong>${esc(d.nome)}</strong>${d.setor ? esc(d.setor) : 'sem setor'}`
+      )
+    )
+  );
+  section.appendChild(listEl);
+  wrap.appendChild(section);
+}
+
+// Relatório geral: KPIs, dois gráficos (disponibilidade e uso médio) e tabela por perfil.
+function renderMonRelatorio(wrap) {
+  const perfis = monPerfis().map(([setor, list]) => ({ setor, ...monStats(list) }));
+  const geral = monStats(monMachines());
+  const pct = (v) => (v != null ? v + '%' : '—');
+
+  wrap.appendChild(
+    el(
+      'div',
+      { class: 'perfil-head' },
+      `
+    <h2>Desempenho por perfil</h2>
+    <span class="muted">Escolha um perfil acima para ver as máquinas. Atualiza a cada verificação.</span>`
+    )
+  );
+
+  const cards = el('div', { class: 'cards' });
+  [
+    ['Máquinas', geral.total, 'var(--primary)'],
+    ['Online', geral.on, 'var(--viz-ok)'],
+    ['Offline', geral.off, 'var(--viz-crit)'],
+    ['CPU média', pct(geral.cpu), 'var(--viz-cpu)'],
+    ['RAM média', pct(geral.ram), 'var(--viz-ram)'],
+    ['Disco C: crítico (<10 GB)', geral.discoCritico, 'var(--warn)']
+  ].forEach(([label, value, accent]) =>
+    cards.appendChild(
+      el(
+        'div',
+        { class: 'card', style: `--accent:${accent}` },
+        `<div class="card-value">${value}</div><div class="card-label">${label}</div>`
+      )
+    )
+  );
+  wrap.appendChild(cards);
+
+  const graficos = el('div', { class: 'perf-grid' });
+  graficos.appendChild(
+    vizPanel(
+      'Disponibilidade por perfil',
+      'Quanto das máquinas monitoradas está online agora',
+      svgDisponibilidade(perfis),
+      vizLegenda([
+        ['var(--viz-ok)', 'Online'],
+        ['var(--viz-crit)', 'Offline']
+      ])
+    )
+  );
+  graficos.appendChild(
+    vizPanel(
+      'Uso médio por perfil',
+      'CPU e RAM médias de cada perfil (quanto mais comprida a barra, mais uso)',
+      svgUso(perfis),
+      vizLegenda([
+        ['var(--viz-cpu)', 'CPU'],
+        ['var(--viz-ram)', 'RAM']
+      ])
+    )
+  );
+  wrap.appendChild(graficos);
+
+  // Tabela: é a versão em texto dos gráficos (todo número aparece aqui também).
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(el('h2', {}, 'Tabela por perfil'));
+  const tbl = el('table', { class: 'tbl perfil-tbl' });
+  tbl.innerHTML =
+    '<thead><tr><th>Perfil</th><th>Máquinas</th><th>Online</th><th>Offline</th><th>CPU média</th><th>RAM média</th><th>Disco crítico</th></tr></thead>';
+  const tb = el('tbody');
+  tb.innerHTML = perfis
+    .map(
+      (r) => `<tr class="perfil-row" data-setor="${esc(r.setor)}">
+    <td><strong>${esc(r.setor)}</strong></td>
+    <td class="num">${r.total}</td><td class="num">${r.on}</td><td class="num">${r.off}</td>
+    <td class="num">${pct(r.cpu)}</td><td class="num">${pct(r.ram)}</td><td class="num">${r.discoCritico}</td></tr>`
+    )
+    .join('');
+  tb.querySelectorAll('.perfil-row').forEach((tr) => {
+    tr.onclick = () => selecionarPerfil(tr.dataset.setor);
   });
+  tbl.appendChild(tb);
+  panel.appendChild(tbl);
+  wrap.appendChild(panel);
+
+  appendSemHost(wrap, monMachines());
+}
+
+function vizPanel(titulo, sub, svg, legenda) {
+  const p = el('div', { class: 'panel' });
+  p.appendChild(el('h2', {}, esc(titulo)));
+  p.appendChild(el('p', { class: 'muted perf-sub' }, esc(sub)));
+  p.appendChild(el('div', { class: 'chart-wrap' }, svg));
+  p.appendChild(el('div', {}, legenda));
+  return p;
+}
+
+function vizLegenda(itens) {
+  return `<div class="viz-legend">${itens
+    .map(([cor, txt]) => `<span><i style="background:${cor}"></i>${esc(txt)}</span>`)
+    .join('')}</div>`;
+}
+
+// Barras horizontais empilhadas: online + offline, sempre somando a 100% das máquinas
+// monitoradas do perfil. Um segundo traço de 2px separa os dois segmentos.
+function svgDisponibilidade(perfis) {
+  const dados = perfis.filter((r) => r.comHost > 0);
+  if (!dados.length) return '<p class="muted">Nenhuma máquina monitorada ainda.</p>';
+  const LBL = 130,
+    BAR = 300,
+    PAD = 92,
+    ROW = 40,
+    BH = 18,
+    TOP = 6,
+    EIXO = 24;
+  const W = LBL + BAR + PAD;
+  const H = TOP + dados.length * ROW + EIXO;
+  let s = `<svg class="viz-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Disponibilidade por perfil">`;
+  [0, 50, 100].forEach((p) => {
+    const x = LBL + (BAR * p) / 100;
+    s += `<line x1="${x}" y1="${TOP}" x2="${x}" y2="${H - EIXO}" style="stroke:var(--border)" stroke-width="1"/>`;
+    s += `<text x="${x}" y="${H - 6}" text-anchor="middle" style="fill:var(--text-dim)" font-size="11">${p}%</text>`;
+  });
+  dados.forEach((r, i) => {
+    const y = TOP + i * ROW + (ROW - BH) / 2;
+    const pOn = (r.on / r.comHost) * BAR;
+    const pOff = (r.off / r.comHost) * BAR;
+    const gap = pOn > 0 && pOff > 0 ? 2 : 0;
+    s += `<text x="${LBL - 10}" y="${y + BH / 2 + 4}" text-anchor="end" style="fill:var(--text)" font-size="13">${esc(abrevia(r.setor, 14))}</text>`;
+    s += `<rect x="${LBL}" y="${y}" width="${BAR}" height="${BH}" rx="4" style="fill:var(--panel-2)"/>`;
+    if (pOn > 0)
+      s += `<rect class="viz-mark" x="${LBL}" y="${y}" width="${pOn}" height="${BH}" rx="4" style="fill:var(--viz-ok)"><title>${esc(r.setor)}: ${r.on} online</title></rect>`;
+    if (pOff > 0)
+      s += `<rect class="viz-mark" x="${LBL + pOn + gap}" y="${y}" width="${pOff}" height="${BH}" rx="4" style="fill:var(--viz-crit)"><title>${esc(r.setor)}: ${r.off} offline</title></rect>`;
+    s += `<text x="${LBL + BAR + 8}" y="${y + BH / 2 + 4}" style="fill:var(--text)" font-size="12">${r.on}/${r.comHost} online</text>`;
+  });
+  return s + '</svg>';
+}
+
+// Barras horizontais por perfil: CPU (azul) e RAM (laranja), em %. Uma linha por
+// perfil, com o nome à esquerda: legível mesmo com muitos perfis.
+function svgUso(perfis) {
+  const dados = perfis.filter((r) => r.cpu != null || r.ram != null);
+  if (!dados.length)
+    return '<p class="muted">Sem leituras de CPU/RAM ainda (máquinas offline ou aguardando).</p>';
+  const LBL = 130,
+    BAR = 300,
+    PAD = 52,
+    ROW = 36,
+    BH = 11,
+    TOP = 6,
+    EIXO = 24;
+  const W = LBL + BAR + PAD;
+  const H = TOP + dados.length * ROW + EIXO;
+  let s = `<svg class="viz-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Uso médio de CPU e RAM por perfil">`;
+  [0, 50, 100].forEach((p) => {
+    const x = LBL + (BAR * p) / 100;
+    s += `<line x1="${x}" y1="${TOP}" x2="${x}" y2="${H - EIXO}" style="stroke:var(--border)" stroke-width="1"/>`;
+    s += `<text x="${x}" y="${H - 6}" text-anchor="middle" style="fill:var(--text-dim)" font-size="11">${p}%</text>`;
+  });
+  dados.forEach((r, i) => {
+    const linhaY = TOP + i * ROW;
+    const y0 = linhaY + (ROW - (2 * BH + 2)) / 2;
+    s += `<text x="${LBL - 10}" y="${linhaY + ROW / 2 + 4}" text-anchor="end" style="fill:var(--text)" font-size="13">${esc(abrevia(r.setor, 14))}</text>`;
+    [
+      ['cpu', 'CPU', 'var(--viz-cpu)'],
+      ['ram', 'RAM', 'var(--viz-ram)']
+    ].forEach(([k, nome, cor], j) => {
+      const v = r[k];
+      const y = y0 + j * (BH + 2);
+      s += `<rect x="${LBL}" y="${y}" width="${BAR}" height="${BH}" rx="3" style="fill:var(--panel-2)"/>`;
+      if (v == null) {
+        s += `<text x="${LBL + BAR + 6}" y="${y + BH - 1}" style="fill:var(--text-dim)" font-size="12">—</text>`;
+        return;
+      }
+      const w = Math.max(2, (BAR * v) / 100);
+      s += `<rect class="viz-mark" x="${LBL}" y="${y}" width="${w}" height="${BH}" rx="3" style="fill:${cor}"><title>${esc(r.setor)} · ${nome} média: ${v}%</title></rect>`;
+      s += `<text x="${LBL + BAR + 6}" y="${y + BH - 1}" style="fill:var(--text)" font-size="12">${v}%</text>`;
+    });
+  });
+  return s + '</svg>';
 }
 
 function updateMonInfo(infoEl) {
@@ -2376,7 +2700,7 @@ function updateMonInfo(infoEl) {
   }
   const online = entries.filter((e) => e.online).length;
   const offline = entries.filter((e) => e.lastCheck && !e.online).length;
-  infoEl.textContent = `${online} online · ${offline} offline · clique num setor para ver as telas ao vivo`;
+  infoEl.textContent = `${online} online · ${offline} offline · escolha um perfil para ver as telas ao vivo`;
 }
 
 const MON_REFRESH_SVG =
@@ -2385,6 +2709,8 @@ const MON_REFRESH_SVG =
 function renderMonitoramento(root) {
   const interval = (State.settings.pingIntervalSec || 30) * 1000;
 
+  root.appendChild(el('div', { class: 'perfil-bar', id: 'monChips' }));
+
   const toolbar = el('div', { class: 'mon-toolbar' });
   const infoEl = el('span', { class: 'mon-info' }, 'Aguardando primeira verificação…');
   const search = el(
@@ -2392,17 +2718,15 @@ function renderMonitoramento(root) {
     { class: 'search' },
     '<svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 10-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1114 9.5 4.5 4.5 0 019.5 14z"/></svg>'
   );
-  const searchInput = el('input', { type: 'text', placeholder: 'Buscar máquina ou setor…' });
+  const searchInput = el('input', { type: 'text' });
   searchInput.value = Mon.search;
+  Mon._search = searchInput;
   const groupsWrap = el('div', { id: 'monGroups' });
   let searchTimer = null;
   searchInput.oninput = () => {
     Mon.search = searchInput.value;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      buildGroups(groupsWrap);
-      updateAllCards();
-    }, 300);
+    searchTimer = setTimeout(() => renderMonContent(), 300);
   };
   search.appendChild(searchInput);
   const countdownEl = el('span', { class: 'mon-countdown' });
@@ -2419,17 +2743,19 @@ function renderMonitoramento(root) {
   root.appendChild(toolbar);
   root.appendChild(groupsWrap);
 
-  buildGroups(groupsWrap);
+  updateMonSearchState();
+  renderMonChips();
+  renderMonContent();
 
   window.api.monitor.getSnapshot().then((state) => {
     Mon.state = state;
-    updateAllCards();
+    onMonUpdate();
     updateMonInfo(infoEl);
   });
   Mon._listener = window.api.monitor.onUpdate((state) => {
     Mon.state = state;
     Mon._nextTick = Date.now() + interval;
-    updateAllCards();
+    onMonUpdate();
     updateMonInfo(infoEl);
   });
 
@@ -2449,7 +2775,7 @@ function renderMonitoramento(root) {
     const state = await window.api.monitor.refresh();
     Mon.state = state;
     Mon._nextTick = Date.now() + interval;
-    updateAllCards();
+    onMonUpdate();
     updateMonInfo(infoEl);
     refreshBtn.disabled = false;
     refreshBtn.innerHTML = MON_REFRESH_SVG + ' Verificar agora';
@@ -2461,6 +2787,7 @@ function renderMonitoramento(root) {
     if (Mon._timer) clearInterval(Mon._timer);
     Mon._listener = null;
     Mon._timer = null;
+    Mon._search = null;
   };
 }
 
@@ -2596,7 +2923,7 @@ function buildProblemas(wrap) {
       if (p.act === 'toner') sendTonerRequest(p.device);
       else {
         // abre o Monitoramento já no setor da máquina com problema
-        if (p.device.setor) Mon.openGroup = p.device.setor;
+        Mon.openGroup = p.device.setor || 'Sem setor';
         navigate('monitoramento');
       }
     };
@@ -2641,7 +2968,7 @@ function renderProblemas(root) {
 const Rel = { seg: 'inventario' };
 
 function renderRelatorios(root) {
-  const seg = el('div', { class: 'segment rel-print-hidden' });
+  const seg = el('div', { class: 'segment rel-tabs rel-print-hidden' });
   [
     ['inventario', 'Inventário'],
     ['chamados', 'Chamados'],
@@ -3312,7 +3639,7 @@ function renderConfig(root) {
     ['claro', 'Claro']
   ].forEach(([v, t]) => {
     const o = el('option', { value: v }, t);
-    if ((s.theme || 'escuro') === v) o.selected = true;
+    if ((s.theme || DEFAULT_THEME) === v) o.selected = true;
     sel.appendChild(o);
   });
   sel.addEventListener('change', async () => {
@@ -3432,6 +3759,8 @@ function renderConfig(root) {
       applyTheme(State.settings.theme);
       flashSaved('Importado');
       navigate('dashboard');
+    } else if (r.err) {
+      alert('Não foi possível importar: ' + r.err);
     }
   });
 
