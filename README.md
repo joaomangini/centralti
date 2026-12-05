@@ -62,6 +62,12 @@ Os dados ficam num arquivo JSON na sua máquina.
 - **Consumo de toner**: gráfico de movimentação dos últimos meses
 - **Etiquetas com QR Code** para impressão
 
+### Acesso pelo navegador
+
+- Desligado por padrão; ligue em **Configurações → Acesso pelo navegador** (porta, IPs permitidos e usuários)
+- Perfis **leitura**, **operador** e **admin**; VNC, ações em lote e relatórios também funcionam pela web
+- Senhas VNC nunca são enviadas ao navegador
+
 ### Geral
 
 - Tema **escuro/claro**
@@ -166,5 +172,5 @@ usuário do Windows) — quem copiar o arquivo não consegue lê-las.
 
 ## 📦 Versão
 
-`0.1.0` — primeira versão completa (inventário + monitoramento + VNC + relatórios).
+`0.9.0` — união da versão modular com o acesso web, monitoramento rápido e ações em lote; sem licenciamento.
 Histórico completo em [`CHANGELOG.md`](CHANGELOG.md).

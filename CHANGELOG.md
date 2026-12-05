@@ -3,6 +3,28 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.9.0] — 2026-12-05
+
+### Adicionado
+
+- **Acesso pelo navegador** (desligado por padrão, em Configurações): login com
+  usuário e senha, perfis leitura/operador/admin, lista de IPs permitidos, VNC pelo
+  navegador, relatórios para baixar e atualização em tempo real. Senhas VNC nunca
+  vão ao navegador; o histórico pela web só acrescenta registros.
+- **Ações em lote** nas máquinas (reiniciar, desligar, bloquear etc.) e sonda VNC.
+- **Monitoramento mais rápido** (ping e WMI em fases, cache) com filtros, ordenação,
+  limites de CPU/RAM, alerta de offline e exportação em Excel/CSV.
+- **Importação com mesclagem** (CSV e formato WayMon) sem apagar o que já existe.
+
+### Removido
+
+- **Licenciamento/ativação**: o app abre direto, sem chave.
+
+### Segurança
+
+- Limite de tentativas de login também por conta; sessões web encerradas cortam o
+  fluxo de eventos; log sem quebras de linha forjadas.
+
 ## [0.6.0] — 2026-11-20
 
 ### Alterado
