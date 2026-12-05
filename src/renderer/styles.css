@@ -147,6 +147,74 @@ body {
   font-size: 11px;
 }
 
+/* botão de fixar o menu (alfinete), no topo do menu */
+.pin-btn {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.pin-btn svg {
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+.pin-btn:hover {
+  background: var(--panel);
+  color: var(--text);
+}
+.pin-btn[aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--panel);
+  border-color: var(--border);
+}
+.pin-btn[aria-pressed='true'] svg {
+  transform: rotate(0deg);
+}
+
+/* Menu recolhido: sai do fluxo da página (o conteúdo ganha a largura toda) e, ao clicar
+   em ☰, desliza POR CIMA do conteúdo, sem redimensionar nada (os monitores não mexem). */
+.sidebar-backdrop {
+  display: none;
+}
+.app.menu-oculto .sidebar {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 160;
+  transform: translateX(-105%);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+  box-shadow: none;
+}
+.app.menu-oculto.menu-aberto .sidebar {
+  transform: translateX(0);
+  box-shadow: var(--shadow);
+}
+.app.menu-oculto.menu-aberto .sidebar-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: rgba(0, 0, 0, 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app.menu-oculto .sidebar {
+    transition: none;
+  }
+}
+
 /* ----------------------------- Conteúdo ----------------------------- */
 .content {
   flex: 1;
@@ -167,6 +235,40 @@ body {
   margin: 0;
   font-size: 20px;
   font-weight: 700;
+}
+.topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.menu-toggle {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.menu-toggle svg {
+  width: 21px;
+  height: 21px;
+  fill: currentColor;
+}
+.menu-toggle:hover {
+  border-color: var(--primary);
+}
+.menu-toggle[aria-expanded='true'] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
 }
 .saved-hint {
   font-size: 12px;
@@ -343,6 +445,7 @@ label.field input {
   border-radius: 10px;
   padding: 3px;
   gap: 2px;
+  margin-bottom: 16px;
 }
 .segment button {
   border: 0;
@@ -1513,4 +1616,251 @@ html[data-theme='claro'] {
 /* abas de Relatórios: espaço até os números que vêm logo abaixo */
 .rel-tabs {
   margin-bottom: 20px;
+}
+
+/* ===== Monitoramento: alerta, minigráficos, seleção em lote, filtros ===== */
+.mon-card[hidden],
+.empty[hidden],
+.mon-batch[hidden] {
+  display: none !important;
+}
+.mon-card.alerta {
+  border-color: var(--danger);
+  box-shadow:
+    0 0 0 1px var(--danger),
+    var(--shadow);
+}
+.mon-card.alerta .mc-name::after {
+  content: ' ⚠';
+  color: var(--danger);
+}
+.mon-toolbar select {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.mon-toolbar select:disabled,
+.mon-toolbar .btn:disabled,
+.mon-toolbar input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* minigráficos de CPU e RAM */
+.mc-spark {
+  display: flex;
+  gap: 6px;
+  padding: 2px 8px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--border);
+  min-height: 18px;
+}
+.mc-spark > span {
+  flex: 1;
+  height: 14px;
+}
+.mc-spark svg {
+  width: 100%;
+  height: 14px;
+  display: block;
+}
+
+/* caixa de seleção do quadradinho (só aparece no modo "Selecionar") */
+.mc-check {
+  display: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+#monGroups.sel-mode .mc-check {
+  display: inline-block;
+}
+#monGroups.sel-mode .mon-card {
+  cursor: pointer;
+}
+.mon-card.selecionado {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+/* barra de ações em lote */
+.mon-batch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--panel);
+  border: 1px solid var(--primary);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+.mon-batch .mb-count {
+  font-weight: 700;
+  font-size: 13px;
+  margin-right: 6px;
+}
+.mon-batch .mb-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border);
+  margin: 0 4px;
+}
+.mon-batch .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* resultado de uma ação em lote */
+.lote-linha {
+  display: grid;
+  grid-template-columns: 22px minmax(120px, 1fr) 2fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.lote-linha small {
+  color: var(--text-dim);
+  word-break: break-word;
+}
+.lote-linha.ok > span {
+  color: var(--ok);
+}
+.lote-linha.falha > span,
+.lote-linha.falha small {
+  color: var(--danger);
+}
+
+/* ===== Acesso pelo navegador: login, perfis e painel de configuração ===== */
+.login-body {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  margin: 0;
+  padding: 20px;
+  background: var(--bg);
+  color: var(--text);
+}
+.login-card {
+  width: 100%;
+  max-width: 360px;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 32px 28px;
+  box-shadow: var(--shadow);
+}
+.login-card h1 {
+  margin: 12px 0 2px;
+  font-size: 22px;
+}
+.login-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 22px;
+  text-align: left;
+}
+.login-mark {
+  margin: 0 auto;
+  width: 52px;
+  height: 52px;
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+}
+.login-err {
+  min-height: 18px;
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+.login-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 11px;
+}
+
+.user-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* o que cada perfil NÃO vê no navegador */
+html[data-web] .nav-item[data-view='whatsapp'],
+html[data-web] .icon-btn.whats,
+html[data-web] .js-desktop {
+  display: none !important;
+}
+html[data-role='leitura'] .nav-item[data-view='config'],
+html[data-role='operador'] .nav-item[data-view='config'] {
+  display: none !important;
+}
+html[data-role='leitura'] .js-write,
+html[data-role='operador'] .js-write {
+  display: none !important;
+}
+html[data-role='leitura'] .js-act {
+  display: none !important;
+}
+
+.web-status {
+  margin: 14px 0 4px;
+  font-size: 14px;
+}
+.web-status code {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+.web-small {
+  font-size: 12px;
+  margin: 6px 0;
+}
+.web-fw {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 6px 0 4px;
+}
+.web-fw .web-small {
+  flex-basis: 100%;
+  margin-bottom: 0;
+}
+.web-cmd {
+  flex: 1;
+  min-width: 280px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  word-break: break-all;
+}
+.web-h3 {
+  margin: 22px 0 8px;
+  font-size: 14px;
+}
+.web-novo {
+  margin-top: 12px;
+}
+.ok-txt {
+  color: var(--ok);
+}
+.danger-txt {
+  color: var(--danger);
 }

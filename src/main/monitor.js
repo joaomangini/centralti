@@ -1,69 +1,75 @@
 'use strict';
 
 const { spawn } = require('child_process');
-const { validHost } = require('./validHost');
+const net = require('net');
+const fs = require('fs');
+const path = require('path');
+const { validHost: isValidHost } = require('./validHost');
 
-const PING_TIMEOUT_MS = 2000;
-// Teto absoluto por ping, caso o processo trave (resolução de nome pendurada,
-// pipe bloqueado). O -w já cobre o caso normal; isto é só rede de segurança.
-const PING_HARD_TIMEOUT_MS = 5000;
-const WMI_TIMEOUT_MS = 10000;
-const WMI_CONCURRENCY = 4;
-// Métricas WMI mais antigas que isto (último SUCESSO) são apagadas da UI.
-const WMI_STALE_MS = 5 * 60 * 1000;
-// Cada ping é um processo do Windows. Sem teto, um parque de 200 máquinas
-// abria 200 processos de uma vez a cada ciclo (30 s por padrão) — o que
-// derrubava o desempenho da máquina do operador. Com 32 em paralelo e o
-// timeout de 2 s, 200 máquinas levam ~13 s no pior caso, ainda dentro do ciclo.
+const TCP_TIMEOUT_MS  = 800;
+const PING_TIMEOUT_MS = 1000;
 const PING_CONCURRENCY = 32;
+const WMI_TIMEOUT_MS  = 10000;
+const WMI_CONCURRENCY = 6;
+// Métricas WMI mais antigas que isto (último sucesso) são apagadas da UI.
+const WMI_STALE_MS    = 5 * 60 * 1000;
+const HIST_LEN        = 12;     // amostras de CPU/RAM guardadas p/ os minigráficos
+const EMIT_THROTTLE_MS = 250;
 
-function pingHost(host) {
-  // Valida ANTES do spawn: um host como "-t" seria lido pelo ping como opção.
-  if (!validHost(host)) return Promise.resolve({ alive: false, latency: null });
+/* ---------------------------- alcançabilidade ---------------------------- */
+
+// Conecta numa porta TCP. Devolve a latência em ms, ou null se não houve resposta.
+// "Conexão recusada" (RST) também prova que a máquina está ligada e respondeu.
+function tcpProbe(host, port, timeout = TCP_TIMEOUT_MS) {
   return new Promise((resolve) => {
-    // stderr vai para 'ignore' de propósito: um pipe de stderr que ninguém lê
-    // enche o buffer do SO e o processo filho BLOQUEIA a escrever nele. Como
-    // aqui não havia timeout, essa Promise nunca resolvia, o _tick() nunca
-    // terminava e o monitor congelava de vez (ficava preso em _ticking).
-    const proc = spawn('ping', ['-n', '1', '-w', String(PING_TIMEOUT_MS), host.trim()], {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore']
-    });
-    let out = '';
-    let settled = false;
-    const done = (r) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(guard);
-      resolve(r);
-    };
-    // Rede de segurança: o ping já tem -w, mas resolução de nome travada podia
-    // esticar isto. Garante que a Promise SEMPRE resolve.
-    const guard = setTimeout(() => {
-      try {
-        proc.kill();
-      } catch (_) {}
-      done({ alive: false, latency: null });
-    }, PING_HARD_TIMEOUT_MS);
-
-    proc.stdout.on('data', (d) => {
-      out += d.toString();
-    });
-    proc.on('close', (code) => {
-      // Robusto p/ IPv4 e IPv6 (respostas IPv6 não trazem "TTL=") e para saída
-      // localizada pt-BR/en: considera vivo só com tempo de resposta e sem
-      // mensagem de "inacessível/timeout".
-      const reply = /(?:tempo|time)\s*[=<]\s*(\d+)\s*ms/i.exec(out);
-      const bad = /(inacess|unreachable|esgotad|timed out|expir)/i.test(out);
-      const alive = code === 0 && !!reply && !bad;
-      done({ alive, latency: alive ? parseInt(reply[1], 10) : null });
-    });
-    proc.on('error', () => done({ alive: false, latency: null }));
+    const t0 = Date.now();
+    let done = false;
+    const sock = net.connect({ host, port });
+    const fim = (v) => { if (done) return; done = true; try { sock.destroy(); } catch (_) {} resolve(v); };
+    const lat = () => Math.max(1, Date.now() - t0);
+    sock.setTimeout(timeout);
+    sock.once('connect', () => fim(lat()));
+    sock.once('timeout', () => fim(null));
+    sock.once('error', (e) => fim(e && e.code === 'ECONNREFUSED' ? lat() : null));
   });
 }
 
+// Fallback ICMP (só se nenhuma porta TCP respondeu).
+function icmpPing(host) {
+  return new Promise((resolve) => {
+    const proc = spawn('ping', ['-n', '1', '-w', String(PING_TIMEOUT_MS), host], { windowsHide: true });
+    let out = '';
+    proc.stdout.on('data', (d) => { out += d.toString(); });
+    proc.on('close', (code) => {
+      // Robusto p/ IPv4/IPv6 e saída localizada pt-BR/en: vivo só com tempo de
+      // resposta e sem mensagem de "inacessível/timeout".
+      const reply = /(?:tempo|time)\s*[=<]\s*(\d+)\s*ms/i.exec(out);
+      const bad   = /(inacess|unreachable|esgotad|timed out|expir)/i.test(out);
+      resolve(code === 0 && reply && !bad ? Math.max(1, parseInt(reply[1], 10)) : null);
+    });
+    proc.on('error', () => resolve(null));
+  });
+}
+
+// Testa a porta VNC da máquina e as portas do Windows (SMB 445, RPC 135) em
+// paralelo; sem processo por máquina. Só recorre ao ICMP se nada respondeu.
+async function pingHost(device) {
+  const host = String(device.host || '').trim();
+  // Valida ANTES de qualquer conexão: um host como "-t" seria lido pelo ping como opção.
+  if (!isValidHost(host)) return { alive: false, latency: null };
+  const vnc = Number(device.vncPorta);
+  const portas = [...new Set([Number.isInteger(vnc) && vnc > 0 && vnc < 65536 ? vnc : 5900, 445, 135])];
+  const res = await Promise.all(portas.map((p) => tcpProbe(host, p)));
+  const ok = res.filter((v) => v !== null);
+  if (ok.length) return { alive: true, latency: Math.min(...ok) };
+  const ms = await icmpPing(host);
+  return ms !== null ? { alive: true, latency: ms } : { alive: false, latency: null };
+}
+
+/* --------------------------------- WMI ---------------------------------- */
+
 function wmiQuery(host) {
-  if (!validHost(host)) return Promise.reject(new Error('host inválido'));
+  if (!isValidHost(host)) return Promise.reject(new Error('host inválido'));
   const h = host.trim();
   const cmd = [
     `$ErrorActionPreference='Stop';$s=$null;`,
@@ -92,49 +98,28 @@ function wmiQuery(host) {
   ].join('');
 
   return new Promise((resolve, reject) => {
-    // stderr ignorado: o script já captura os próprios erros (catch + exit 1).
-    // Um pipe de stderr sem leitor encheria e travaria o PowerShell — aqui o
-    // timeout resgataria, mas ao custo de 10 s por máquina a cada ciclo.
-    const proc = spawn(
-      'powershell',
-      ['-NonInteractive', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
-      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
-    );
+    const proc = spawn('powershell', [
+      '-NonInteractive', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd
+    ], { windowsHide: true });
     let out = '';
-    proc.stdout.on('data', (d) => {
-      out += d.toString();
-    });
-    const timer = setTimeout(() => {
-      proc.kill();
-      reject(new Error('timeout'));
-    }, WMI_TIMEOUT_MS);
+    proc.stdout.on('data', (d) => { out += d.toString(); });
+    const timer = setTimeout(() => { proc.kill(); reject(new Error('timeout')); }, WMI_TIMEOUT_MS);
     proc.on('close', (code) => {
       clearTimeout(timer);
       if (code !== 0) return reject(new Error('wmi-error'));
-      try {
-        resolve(JSON.parse(out.trim()));
-      } catch {
-        reject(new Error('wmi-parse'));
-      }
+      try { resolve(JSON.parse(out.trim())); }
+      catch { reject(new Error('wmi-parse')); }
     });
-    proc.on('error', (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
+    proc.on('error', (e) => { clearTimeout(timer); reject(e); });
   });
 }
 
 class Semaphore {
-  constructor(n) {
-    this._n = n;
-    this._q = [];
-  }
+  constructor(n) { this._n = n; this._q = []; }
   acquire() {
     return new Promise((res) => {
-      if (this._n > 0) {
-        this._n--;
-        res();
-      } else this._q.push(res);
+      if (this._n > 0) { this._n--; res(); }
+      else this._q.push(res);
     });
   }
   release() {
@@ -143,17 +128,56 @@ class Semaphore {
   }
 }
 
+// Campos que sobrevivem ao reinício no cache em disco: identidade da máquina.
+// (CPU/RAM/disco/uptime ficam de fora: seriam valores velhos passando por atuais.)
+const CACHE_FIELDS = ['id', 'nome', 'host', 'user', 'model', 'vendor', 'serial', 'osname', 'osver', 'ip', 'mac', 'lastSeen'];
+
 class Monitor {
   constructor(store, onUpdate) {
-    this.store = store;
+    this.store    = store;
     this.onUpdate = onUpdate;
-    this.state = {};
-    this._timer = null;
+    this.state    = {};
+    this._timer   = null;
     this._running = false;
     this._ticking = false;
-    this._sem = new Semaphore(WMI_CONCURRENCY);
     this._pingSem = new Semaphore(PING_CONCURRENCY);
+    this._sem     = new Semaphore(WMI_CONCURRENCY);
+    this._emitTimer = null;
+    this._cacheFile = store && store.file ? path.join(path.dirname(store.file), 'monitor-cache.json') : null;
+    this._loadCache();
   }
+
+  /* ----- cache em disco: ao abrir já há o último usuário/modelo/IP conhecidos ----- */
+
+  _loadCache() {
+    if (!this._cacheFile) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this._cacheFile, 'utf8'));
+      Object.keys(raw || {}).forEach((id) => {
+        const c = raw[id];
+        if (!c || typeof c !== 'object') return;
+        const e = {};
+        CACHE_FIELDS.forEach((k) => { if (c[k] != null) e[k] = c[k]; });
+        // Sem lastCheck: a UI mostra "Aguardando" até a 1ª verificação real.
+        this.state[id] = { ...e, id, online: null, lastCheck: null, fromCache: true };
+      });
+    } catch (_) { /* sem cache ou ilegível: começa vazio */ }
+  }
+
+  _saveCache() {
+    if (!this._cacheFile) return;
+    try {
+      const out = {};
+      Object.keys(this.state).forEach((id) => {
+        const s = this.state[id], e = {};
+        CACHE_FIELDS.forEach((k) => { if (s[k] != null) e[k] = s[k]; });
+        out[id] = e;
+      });
+      fs.writeFileSync(this._cacheFile, JSON.stringify(out), 'utf8');
+    } catch (_) { /* cache é só conveniência: falhar não pode afetar o app */ }
+  }
+
+  /* ----- ciclo de vida ----- */
 
   start() {
     if (this._running) return;
@@ -163,28 +187,44 @@ class Monitor {
 
   stop() {
     this._running = false;
-    if (this._timer) {
-      clearTimeout(this._timer);
-      this._timer = null;
-    }
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    if (this._emitTimer) { clearTimeout(this._emitTimer); this._emitTimer = null; }
   }
 
   /** Verificação imediata; por padrão força também a telemetria WMI completa. */
   async refresh(force = true) {
     if (this._ticking) return;
-    if (this._timer) {
-      clearTimeout(this._timer);
-      this._timer = null;
-    }
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
     await this._tick(force);
   }
 
-  getAll() {
-    return this.state;
+  getAll() { return this.state; }
+
+  // A conexão VNC funcionou: a máquina está ligada, sem esperar o próximo ciclo.
+  markOnline(id) {
+    const s = this.state[id];
+    if (!s) return;
+    const now = new Date().toISOString();
+    s.online = true; s.lastSeen = now; s.lastCheck = now; s.fromCache = false;
+    this._emit();
   }
 
   _schedule(ms) {
     this._timer = setTimeout(() => this._tick(), ms);
+  }
+
+  // Envia o estado à UI, no máximo ~4x/s (o WMI de várias máquinas termina em rajada).
+  _emit() {
+    if (!this.onUpdate || this._emitTimer) return;
+    this._emitTimer = setTimeout(() => {
+      this._emitTimer = null;
+      try { this.onUpdate(this.state); } catch (_) {}
+    }, EMIT_THROTTLE_MS);
+  }
+
+  _emitNow() {
+    if (this._emitTimer) { clearTimeout(this._emitTimer); this._emitTimer = null; }
+    if (this.onUpdate) { try { this.onUpdate(this.state); } catch (_) {} }
   }
 
   async _tick(force = false) {
@@ -194,9 +234,24 @@ class Monitor {
       const devices = (this.store.getAll().devices || []).filter(
         (d) => d.tipo === 'maquina' && d.host
       );
-      this._pruneState(devices);
-      await Promise.all(devices.map((d) => this._checkDevice(d, force)));
-      if (this.onUpdate) this.onUpdate(this.state);
+      this._pruneState(devices); // máquinas removidas deixam de ocupar o estado
+
+      // Fase 1: ping de TODAS em paralelo; o status online/offline já vai à tela.
+      await Promise.all(devices.map((d) => this._pingPhase(d)));
+      this._emitNow();
+
+      // Fase 2: WMI das que responderam; cada uma aparece assim que termina.
+      // O WMI (PowerShell + DCOM por máquina) é bem mais pesado que o ping: roda na
+      // sua própria cadência (settings.telemetryIntervalSec), não a cada ping.
+      const teleSec = Math.max(30, Number(this.store.getSettings().telemetryIntervalSec) || 300);
+      const devidas = devices.filter((d) => {
+        const e = this.state[d.id];
+        if (!e || !e.online) return false;
+        return force || !e.wmiAt || Date.now() - new Date(e.wmiAt).getTime() >= teleSec * 1000;
+      });
+      await Promise.all(devidas.map((d) => this._wmiPhase(d)));
+      this._emitNow();
+      this._saveCache();
     } finally {
       this._ticking = false;
       if (this._running) {
@@ -219,85 +274,69 @@ class Monitor {
     }
   }
 
-  async _checkDevice(device, force = false) {
-    const prev = this.state[device.id] || {};
+  async _pingPhase(device) {
+    let prev = this.state[device.id] || {};
+    // Host trocado no cadastro: nada do que se sabia (modelo, série, MAC...) vale mais.
+    if (prev.host && prev.host !== device.host) prev = { id: device.id };
     const now = new Date().toISOString();
-    const entry = { ...prev, id: device.id, nome: device.nome, host: device.host, lastCheck: now };
+    const entry = { ...prev, id: device.id, nome: device.nome, host: device.host, lastCheck: now, fromCache: false };
 
+    await this._pingSem.acquire();
     try {
-      await this._pingSem.acquire();
-      let alive, latency;
-      try {
-        ({ alive, latency } = await pingHost(device.host));
-      } finally {
-        this._pingSem.release();
-      }
-      entry.online = alive;
+      const { alive, latency } = await pingHost(device);
+      entry.online  = alive;
       entry.latency = latency;
-      this.state[device.id] = entry; // status já visível no ping (não espera o WMI)
-
-      if (alive) {
-        entry.lastSeen = now;
-        // O WMI é bem mais pesado que o ping (spawn de PowerShell + DCOM por
-        // máquina) — roda na sua própria cadência, não a cada ping. Marca a
-        // TENTATIVA (não o sucesso) p/ não martelar máquinas com WMI bloqueado.
-        const teleSec = Math.max(30, Number(this.store.getSettings().telemetryIntervalSec) || 300);
-        const due =
-          force || !entry.wmiAt || Date.now() - new Date(entry.wmiAt).getTime() >= teleSec * 1000;
-        if (!due) {
-          this.state[device.id] = entry;
-          return;
-        }
-        entry.wmiAt = now;
-        await this._sem.acquire();
-        try {
-          const w = await wmiQuery(device.host);
-          entry.cpu = w.cpu ?? null;
-          entry.ram = w.ram ?? null;
-          entry.disk = w.disk ?? null;
-          entry.diskFree = w.dfGB ?? null;
-          entry.diskTotal = w.dtGB ?? null;
-          entry.user = w.usr ?? null;
-          entry.model = w.model ?? null;
-          entry.vendor = w.vendor ?? null;
-          entry.serial = w.serial ?? null;
-          entry.boot = w.boot ?? null;
-          entry.osname = w.osname ?? null;
-          entry.osver = w.osver ?? null;
-          entry.ip = w.ip ?? null;
-          entry.mac = w.mac ?? null;
-          entry.wmiErr = null;
-          entry.lastWmiOk = now;
-        } catch (e) {
-          entry.wmiErr = e.message;
-          // Mantém os últimos valores bons por até WMI_STALE_MS; depois apaga,
-          // para não mostrar CPU/RAM de horas atrás como se fossem atuais.
-          // Usa o último SUCESSO do WMI — não a última tentativa (lastCheck é
-          // renovado a cada ciclo, então a idade nunca passava de 5 min).
-          const lastOk = prev.lastWmiOk ? new Date(prev.lastWmiOk).getTime() : 0;
-          if (Date.now() - lastOk > WMI_STALE_MS) {
-            entry.cpu = null;
-            entry.ram = null;
-            entry.disk = null;
-          }
-        } finally {
-          this._sem.release();
-        }
-      } else {
-        entry.cpu = null;
-        entry.ram = null;
-        entry.disk = null;
-      }
+      if (alive) entry.lastSeen = now;
+      else { entry.cpu = null; entry.ram = null; entry.disk = null; } // offline: nenhuma métrica é atual
     } catch {
-      entry.online = false;
-      entry.latency = null;
-      entry.cpu = null;
-      entry.ram = null;
-      entry.disk = null;
+      entry.online = false; entry.latency = null;
+      entry.cpu = null; entry.ram = null; entry.disk = null;
+    } finally {
+      this._pingSem.release();
     }
-
     this.state[device.id] = entry;
+  }
+
+  async _wmiPhase(device) {
+    const entry = this.state[device.id];
+    if (!entry) return;
+    const now = new Date().toISOString();
+    entry.wmiAt = now;
+    await this._sem.acquire();
+    try {
+      const w = await wmiQuery(device.host);
+      entry.cpu      = w.cpu    ?? null;
+      entry.ram      = w.ram    ?? null;
+      entry.disk     = w.disk   ?? null;
+      entry.diskFree = w.dfGB   ?? null;
+      entry.diskTotal= w.dtGB   ?? null;
+      entry.user     = w.usr    ?? null;
+      entry.model    = w.model  ?? null;
+      entry.vendor   = w.vendor ?? null;
+      entry.serial   = w.serial ?? null;
+      entry.boot     = w.boot   ?? null;
+      entry.osname   = w.osname ?? null;
+      entry.osver    = w.osver  ?? null;
+      entry.ip       = w.ip     ?? null;
+      entry.mac      = w.mac    ?? null;
+      entry.wmiErr   = null;
+      entry.lastWmiOk = now;
+      // histórico p/ os minigráficos (últimas HIST_LEN leituras)
+      if (entry.cpu != null) entry.cpuHist = [...(entry.cpuHist || []), entry.cpu].slice(-HIST_LEN);
+      if (entry.ram != null) entry.ramHist = [...(entry.ramHist || []), entry.ram].slice(-HIST_LEN);
+    } catch (e) {
+      entry.wmiErr = e.message;
+      // Mantém os últimos valores bons por até WMI_STALE_MS; depois apaga,
+      // para não mostrar CPU/RAM de horas atrás como se fossem atuais.
+      const lastOk = entry.lastWmiOk ? new Date(entry.lastWmiOk).getTime() : 0;
+      if (Date.now() - lastOk > WMI_STALE_MS) {
+        entry.cpu = null; entry.ram = null; entry.disk = null;
+      }
+    } finally {
+      this._sem.release();
+    }
+    this._emit();
   }
 }
 
-module.exports = { Monitor };
+module.exports = { Monitor, tcpProbe, pingHost };

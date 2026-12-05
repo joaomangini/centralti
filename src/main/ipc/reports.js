@@ -52,6 +52,27 @@ function register({ ipcMain, app, dialog, shell, reports }) {
   });
 
   // dados p/ a tabela de páginas por mês (a UI mostra 6 meses; o Excel sai com 12)
+  // Relatório de monitoramento (inventário + telemetria) em Excel ou CSV, geral ou por setor.
+  ipcMain.handle('report:monitoramento', async (_e, formato, setor) => {
+    const csv = formato === 'csv';
+    const rotulo = setor
+      ? String(setor)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/gi, '_')
+      : 'todas';
+    const { canceled, filePath } = await dialog.showSaveDialog(appState.mainWindow, {
+      title: 'Salvar relatório de monitoramento',
+      defaultPath: `monitoramento-${rotulo}-${new Date().toISOString().slice(0, 10)}.${csv ? 'csv' : 'xlsx'}`,
+      filters: csv ? [{ name: 'CSV', extensions: ['csv'] }] : [{ name: 'Excel', extensions: ['xlsx'] }]
+    });
+    if (canceled || !filePath) return { ok: false };
+    const db = appState.store.getAll();
+    const state = appState.monitor ? appState.monitor.getAll() : {};
+    if (csv) fs.writeFileSync(filePath, reports.generateMonitorCsv(db, state, setor), 'utf8');
+    else fs.writeFileSync(filePath, reports.generateMonitorXlsx(db, state, setor));
+    return { ok: true, path: filePath };
+  });
+
   ipcMain.handle('report:impressaoData', (_e, months) =>
     reports.monthlyPages(appState.store.getAll(), Math.max(1, Math.min(24, Number(months) || 6)))
   );

@@ -8,7 +8,10 @@ const State = {
   db: null,
   settings: null,
   view: 'dashboard',
-  onLeave: null // cleanup da view atual (subscriptions, timers)
+  onLeave: null, // cleanup da view atual (subscriptions, timers)
+  menu: { fixa: false, aberta: false }, // menu lateral: fixo (sempre visível) ou recolhido (gaveta)
+  role: 'admin', // no app desktop é sempre admin; no navegador vem do login (leitura|operador|admin)
+  web: false
 };
 
 // Mesmo padrão do main (src/main/store.js → defaultDb). Usado quando não há tema salvo.
@@ -208,19 +211,106 @@ function confirmDialog(msg, onYes, onNo) {
 
 /* ----------------------------- boot ----------------------------- */
 
+/* ----------------------------- menu lateral retrátil ----------------------------- */
+// Dois modos. "Recolhido" (padrão): o menu some e o conteúdo (os monitores) ganha a
+// largura toda; o botão ☰ do topo faz o menu aparecer POR CIMA, sem redimensionar
+// nada, e ele se fecha ao escolher uma tela (ou com Esc / clique fora). "Fixo": o menu
+// fica sempre à esquerda, como antes. O alfinete alterna; a escolha fica gravada nas
+// configurações (menuFixo).
+
+function applyMenu() {
+  const { fixa, aberta } = State.menu;
+  const visivel = fixa || aberta;
+  const app = $('#app');
+  app.classList.toggle('menu-oculto', !fixa);
+  app.classList.toggle('menu-aberto', !fixa && aberta);
+  $('#sidebar').inert = !visivel; // menu escondido não recebe foco do teclado
+  const btn = $('#menuToggle');
+  btn.setAttribute('aria-expanded', String(visivel));
+  btn.title = fixa ? 'Recolher o menu' : aberta ? 'Fechar o menu' : 'Abrir o menu';
+  const pin = $('#pinSidebar');
+  pin.setAttribute('aria-pressed', String(fixa));
+  pin.title = fixa ? 'Desafixar: o menu volta a recolher' : 'Fixar o menu';
+  pin.setAttribute('aria-label', pin.title);
+}
+
+function setMenuFixo(fixa) {
+  State.menu.fixa = fixa;
+  State.menu.aberta = false;
+  applyMenu();
+  const sel = document.getElementById('menuSel'); // select das Configurações, se estiver aberto
+  if (sel) sel.value = fixa ? 'fixo' : 'recolhido';
+  // grava a preferência (vale para todos os utilizadores desta máquina)
+  window.api
+    .setSettings({ menuFixo: fixa })
+    .then((s) => {
+      State.settings = s;
+    })
+    .catch(() => {
+      /* só não será lembrada na próxima abertura */
+    });
+}
+
+function abrirMenu() {
+  if (State.menu.fixa) return;
+  State.menu.aberta = true;
+  applyMenu();
+  const ativo = $('.nav-item.active');
+  if (ativo) ativo.focus();
+}
+
+function fecharMenu(devolverFoco) {
+  if (State.menu.fixa || !State.menu.aberta) return;
+  State.menu.aberta = false;
+  applyMenu();
+  if (devolverFoco) $('#menuToggle').focus();
+}
+
+function initMenu() {
+  State.menu.fixa = State.settings.menuFixo === true;
+  $('#menuToggle').addEventListener('click', () => {
+    if (State.menu.fixa)
+      setMenuFixo(false); // com o menu fixo, ☰ recolhe
+    else if (State.menu.aberta) fecharMenu(false);
+    else abrirMenu();
+  });
+  $('#pinSidebar').addEventListener('click', () => setMenuFixo(!State.menu.fixa));
+  $('#sidebarBackdrop').addEventListener('click', () => fecharMenu(true));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && State.menu.aberta) fecharMenu(true);
+  });
+  applyMenu();
+}
+
 async function boot() {
   State.db = await window.api.getAll();
   State.settings = await window.api.getSettings();
   applyTheme(State.settings.theme);
+  initMenu();
 
   const info = await window.api.appInfo();
   $('#appVersion').textContent = 'v' + info.version;
 
   // Login por PIN — só entra em cena se houver operador cadastrado.
   await exigirLoginSeNecessario();
+  // Acesso pelo navegador: perfil do usuário logado (esconde o que ele não pode usar) e botão Sair.
+  if (info.web) {
+    State.web = true;
+    State.role = info.role;
+    document.documentElement.dataset.role = info.role;
+    const box = el('div', { class: 'user-box' });
+    box.innerHTML = `<span title="Perfil: ${esc(info.role)}">${esc(info.user)} · ${esc(info.role)}</span>`;
+    const sair = el('button', { class: 'btn' }, 'Sair');
+    sair.onclick = () => window.api.logout();
+    box.appendChild(sair);
+    $('.topbar-actions').appendChild(box);
+  }
 
   document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.addEventListener('click', () => navigate(btn.dataset.view));
+    btn.addEventListener('click', () => {
+      navigate(btn.dataset.view);
+      fecharMenu(false); // menu recolhido: some depois de escolher a tela
+    });
   });
 
   // Banco mudou no processo principal (leitura SNMP automática): atualiza o
@@ -235,6 +325,7 @@ async function boot() {
 
   // Clique numa notificação do Windows → vai direto para a view do aviso.
   window.api.onNavigate((view) => navigate(view));
+  // (o acesso web recebe o mesmo aviso pelo web-api.js, que busca o banco de novo)
 
   navigate('dashboard');
 }
@@ -669,7 +760,7 @@ function renderInventario(root) {
   const setorSel = el('select');
   setorSel.appendChild(el('option', { value: '' }, 'Todos os setores'));
   setores.forEach((s) => {
-    const o = el('option', { value: s }, s);
+    const o = el('option', { value: s }, esc(s));
     if (Inv.setor === s) o.selected = true;
     setorSel.appendChild(o);
   });
@@ -682,7 +773,7 @@ function renderInventario(root) {
   if (Inv.seg === 'impressora') {
     const snmpAll = el(
       'button',
-      { class: 'btn' },
+      { class: 'btn js-act' },
       '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg> Atualizar contadores'
     );
     snmpAll.onclick = () => readAllPrinters(snmpAll);
@@ -691,7 +782,7 @@ function renderInventario(root) {
 
   const novoBtn = el(
     'button',
-    { class: 'btn btn-primary' },
+    { class: 'btn btn-primary js-write' },
     '<svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Novo'
   );
   novoBtn.onclick = () => openItemForm(Inv.seg);
@@ -700,7 +791,7 @@ function renderInventario(root) {
   // Importar do AD só faz sentido para máquinas (o AD não conhece impressoras
   // nem toners do inventário).
   if (Inv.seg === 'maquina') {
-    const adBtn = el('button', { class: 'btn' }, 'Importar do AD');
+    const adBtn = el('button', { class: 'btn js-desktop' }, 'Importar do AD');
     adBtn.title = 'Trazer as máquinas do domínio Windows (Active Directory)';
     adBtn.onclick = () => importarDoAd(adBtn);
     toolbar.appendChild(adBtn);
@@ -782,13 +873,13 @@ function refreshTable() {
     if (Inv.seg === 'impressora') {
       extraBtns =
         `<button class="icon-btn whats" title="Pedir toner / reparo (WhatsApp)"><svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg></button>` +
-        `<button class="icon-btn snmp" title="Ler toner/contador (SNMP)"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></button>`;
+        `<button class="icon-btn snmp js-act" title="Ler toner/contador (SNMP)"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0012 4a8 8 0 108 8h-2a6 6 0 11-6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></button>`;
     }
     tr.innerHTML =
       cells +
       `<td><div class="actions">${extraBtns}
-      <button class="icon-btn edit" title="Editar"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
-      <button class="icon-btn del"  title="Remover"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+      <button class="icon-btn edit js-write" title="Editar"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
+      <button class="icon-btn del js-write"  title="Remover"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
     </div></td>`;
     tr.querySelector('.edit').onclick = () => openItemForm(Inv.seg, it);
     tr.querySelector('.del').onclick = () => removeItem(Inv.seg, it);
@@ -939,7 +1030,7 @@ function openItemForm(seg, item = null) {
         });
       }
       close();
-      navigate('inventario');
+      navigate(State.view === 'monitoramento' ? 'monitoramento' : 'inventario');
     }
   });
 }
@@ -968,7 +1059,10 @@ function tonerSummary(snmp) {
   }
   const title = esc(
     snmp.toners
-      .map((t) => `${t.desc}: ${t.pct >= 0 ? t.pct + '%' : t.pct === -3 ? 'OK' : '?'}`)
+      .map(
+        (t) =>
+          `${t.desc}: ${typeof t.pct === 'number' && t.pct >= 0 ? t.pct + '%' : t.pct === -3 ? 'OK' : '?'}`
+      )
       .join(' · ')
   );
   const known = snmp.toners.filter((t) => typeof t.pct === 'number' && t.pct >= 0);
@@ -1443,7 +1537,7 @@ async function renderWhatsapp(root) {
         const errEl = el(
           'p',
           { style: 'color:#c0392b;font-size:0.85em;word-break:break-all;margin:8px 0' },
-          '⚠ ' + st.error
+          '⚠ ' + esc(st.error)
         );
         body.appendChild(errEl);
       }
@@ -1597,8 +1691,51 @@ const Mon = {
   search: '',
   openGroup: null, // perfil (setor) selecionado; null = relatório geral. Só ele transmite ao vivo
   _search: null, // input de busca (desabilitado na visão geral)
-  live: new Map() // deviceId -> RFB ao vivo
+  live: new Map(), // deviceId -> RFB ao vivo
+  senhaRuim: new Set(), // "id|senha" que já falharam na autenticação: não insistir sozinho
+  pausados: new Set(), // deviceId com o visor completo aberto: a miniatura ao vivo espera (1 sessão por máquina)
+  statusFilter: 'all', // all | online | offline | alerta
+  sort: 'nome', // nome | status | cpu | ram | disco
+  selMode: false, // modo de seleção p/ ações em lote
+  sel: new Set() // ids selecionados
 };
+
+// Motivos de alerta de uma máquina, segundo os limites das Configurações.
+function monAlertas(entry) {
+  if (!entry || !entry.lastCheck) return [];
+  const s = State.settings || {};
+  const cpuMax = Number(s.cpuAlert) || 90,
+    ramMax = Number(s.ramAlert) || 90;
+  const r = [];
+  if (!entry.online) {
+    if (s.offlineAlert !== false) r.push('offline');
+    return r;
+  }
+  if (entry.cpu != null && entry.cpu >= cpuMax) r.push(`CPU ${entry.cpu}% (limite ${cpuMax}%)`);
+  if (entry.ram != null && entry.ram >= ramMax) r.push(`RAM ${entry.ram}% (limite ${ramMax}%)`);
+  if (entry.diskFree != null && entry.diskFree < 10) r.push(`disco C: ${entry.diskFree} GB livres`);
+  return r;
+}
+
+// Minigráfico (SVG) com as últimas leituras; a linha tracejada marca o limite de alerta.
+function sparkSvg(data, cor, limite) {
+  const W = 60,
+    H = 14;
+  if (!data || data.length < 2)
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"></svg>`;
+  const pts = data
+    .map(
+      (v, i) =>
+        `${((i / (data.length - 1)) * W).toFixed(1)},${(H - 1 - (Math.min(100, Math.max(0, v)) / 100) * (H - 2)).toFixed(1)}`
+    )
+    .join(' ');
+  const ly = (H - 1 - (Math.min(100, limite) / 100) * (H - 2)).toFixed(1);
+  return (
+    `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` +
+    `<line x1="0" y1="${ly}" x2="${W}" y2="${ly}" style="stroke:var(--danger)" stroke-width=".6" stroke-dasharray="2,2" opacity=".6"/>` +
+    `<polyline points="${pts}" fill="none" style="stroke:${cor}" stroke-width="1.4" stroke-linejoin="round"/></svg>`
+  );
+}
 
 function fmtTime(iso) {
   if (!iso) return '—';
@@ -1612,8 +1749,14 @@ function monMachines() {
 
 function buildMonCard(device) {
   const card = el('div', { class: 'mon-card', dataset: { id: device.id } });
+  // texto da busca fica pronto no card: filtrar não precisa recriar o DOM (nem as telas ao vivo)
+  card.dataset.q = [device.nome, device.host, device.usuario, device.patrimonio]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
   card.innerHTML = `
     <div class="mc-header">
+      <input type="checkbox" class="mc-check" title="Selecionar" aria-label="Selecionar ${esc(device.nome)}"${Mon.sel.has(device.id) ? ' checked' : ''}>
       <span class="mc-dots"><i style="color:#ef4444">●</i><i style="color:#f59e0b">●</i><i style="color:#22c55e">●</i></span>
       <span class="mc-name">${esc(device.nome)}</span>
       <span class="mc-sector">${esc(device.setor || '')}</span>
@@ -1627,6 +1770,7 @@ function buildMonCard(device) {
       <span data-stat="res">—</span><span class="mc-sep">|</span>
       <span data-stat="disk">—</span>
     </div>
+    <div class="mc-spark"><span data-spark="cpu" title="CPU: últimas leituras"></span><span data-spark="ram" title="RAM: últimas leituras"></span></div>
     <div class="mc-footer">
       <span class="mc-host">${esc(device.host || '—')}:${esc(device.vncPorta || '5900')}</span>
       <span class="mc-user" data-user>—</span>
@@ -1637,10 +1781,30 @@ function buildMonCard(device) {
     e.preventDefault();
     showCardMenu(e.clientX, e.clientY, device, card);
   });
-  card.addEventListener('dblclick', () => openVncViewer(device));
+  card.addEventListener('dblclick', () => {
+    if (!Mon.selMode) openVncViewer(device);
+  });
+
+  // seleção em lote: marcar/desmarcar atualiza a barra de ações
+  const chk = card.querySelector('.mc-check');
+  const marcar = (on) => {
+    if (on) Mon.sel.add(device.id);
+    else Mon.sel.delete(device.id);
+    chk.checked = on;
+    card.classList.toggle('selecionado', on);
+    updateBatchBar();
+  };
+  chk.addEventListener('click', (e) => {
+    e.stopPropagation();
+    marcar(chk.checked);
+  });
+  card.classList.toggle('selecionado', Mon.sel.has(device.id));
 
   const live = card.querySelector('.mon-live');
-  live.onclick = () => openVncViewer(device);
+  live.onclick = () => {
+    if (Mon.selMode) marcar(!Mon.sel.has(device.id));
+    else openVncViewer(device);
+  };
   updateCard(card, Mon.state[device.id]);
   startLive(device, live, card);
   return card;
@@ -1726,18 +1890,39 @@ function updateCard(card, entry) {
     df != null ? `C: ${df}GB` : '—',
     df == null ? '' : df < 10 ? 'var(--danger)' : df < 25 ? 'var(--warn)' : 'var(--ok)'
   );
+
+  // alerta (limites das Configurações) + minigráficos de CPU e RAM
+  const al = monAlertas(entry);
+  card.classList.toggle('alerta', al.length > 0);
+  card.title = al.length ? 'Alerta: ' + al.join(' · ') : '';
+  const s = State.settings || {};
+  const sc = card.querySelector('[data-spark="cpu"]'),
+    sr = card.querySelector('[data-spark="ram"]');
+  if (sc)
+    sc.innerHTML = entry.online
+      ? sparkSvg(entry.cpuHist, 'var(--primary)', Number(s.cpuAlert) || 90)
+      : '';
+  if (sr)
+    sr.innerHTML = entry.online
+      ? sparkSvg(entry.ramHist, 'var(--warn)', Number(s.ramAlert) || 90)
+      : '';
 }
 
 /* --------------------- telas ao vivo (VNC viewOnly) --------------------- */
 
 // Sem senha cadastrada não enviamos credencial: o noVNC dispara "credentialsrequired"
 // e a tela pede a senha (em vez de tentar uma senha vazia e falhar).
-function vncCredenciais(device) {
-  return device.vncSenha ? { password: device.vncSenha } : {};
+function vncCredenciais(device, res) {
+  const senha = res && res.password ? res.password : device.vncSenha;
+  return senha ? { password: senha } : {};
 }
 
 function startLive(device, container, card) {
   if (!device.host) return;
+  if (State.role === 'leitura') {
+    container.innerHTML = '<div class="mon-live-msg">sem permissão para ver a tela</div>';
+    return;
+  }
   if (!window.RFB) {
     container.innerHTML = '<div class="mon-live-msg">VNC carregando…</div>';
     window.addEventListener('novnc-ready', () => startLive(device, container, card), {
@@ -1747,28 +1932,121 @@ function startLive(device, container, card) {
   }
 
   const RECONNECT_MS = 10000;
+  const RECONNECT_MAX_MS = 5 * 60 * 1000;
+
+  // Uma senha que já falhou nesta sessão não é tentada de novo sozinha: servidores VNC
+  // bloqueiam o IP depois de várias senhas erradas. Corrigida a senha no cadastro, a
+  // chave muda e a tentativa volta a acontecer.
+  const chave = `${device.id}|${device.vncSenha || ''}`;
+  if (Mon.senhaRuim.has(chave)) {
+    container.innerHTML =
+      '<div class="mon-live-msg err">senha VNC incorreta<br>(corrija no cadastro)</div>';
+    return;
+  }
+
+  let falhas = 0; // tentativas seguidas sem conectar: cada uma espera mais (recuo exponencial)
+  let parou = false; // true após falha de autenticação: não reconecta
+  let visivel = true; // só transmite quando o quadradinho está na tela (rolagem, filtro)
+  let rfbAtual = null;
+  let tConn = null;
+
+  const agendar = (ms) => {
+    clearTimeout(tConn);
+    tConn = setTimeout(connect, ms);
+  };
+
+  // Observa o quadradinho: fora da tela (rolou, filtrado, aba de outro perfil) a sessão
+  // VNC é encerrada, e volta sozinha quando ele reaparece. Menos sessões abertas.
+  const obs = new IntersectionObserver((ents) => {
+    const v = ents[ents.length - 1].isIntersecting;
+    if (v === visivel) return;
+    visivel = v;
+    if (!container.isConnected) {
+      encerrar();
+      return;
+    }
+    if (v) {
+      falhas = 0;
+      container.innerHTML = '<div class="mon-live-msg">conectando…</div>';
+      agendar(300);
+    } else {
+      clearTimeout(tConn);
+      if (rfbAtual) {
+        try {
+          rfbAtual.disconnect();
+        } catch (_) {}
+      }
+      container.innerHTML = '<div class="mon-live-msg">fora da tela (pausado)</div>';
+    }
+  });
+  obs.observe(container);
+
+  // O visor completo desta máquina fechou: a miniatura volta já, sem esperar o recuo.
+  const aoFecharVisor = (ev) => {
+    if (ev.detail !== device.id || !container.isConnected || !visivel || parou || rfbAtual) return;
+    falhas = 0;
+    agendar(300);
+  };
+  window.addEventListener('visor-fechado', aoFecharVisor);
+  function encerrar() {
+    obs.disconnect();
+    window.removeEventListener('visor-fechado', aoFecharVisor);
+  }
+
+  // Próxima tentativa: espera 10s, 20s, 40s... até no máximo 5 min.
+  function reagendar() {
+    if (parou || !visivel || !container.isConnected) return;
+    const espera = Math.min(RECONNECT_MS * Math.pow(2, falhas), RECONNECT_MAX_MS);
+    falhas++;
+    agendar(espera);
+  }
 
   function connect() {
-    if (!container.isConnected) return;
+    if (!container.isConnected) {
+      encerrar();
+      return;
+    }
+    if (!visivel || parou) return;
+    // O visor completo desta máquina está aberto: o servidor VNC costuma aceitar um só
+    // visualizador por vez, então a miniatura espera em vez de derrubar a sessão dele.
+    if (Mon.pausados.has(device.id)) {
+      container.innerHTML = '<div class="mon-live-msg">em uso no visor completo</div>';
+      agendar(3000);
+      return;
+    }
     container.innerHTML = '<div class="mon-live-msg">conectando…</div>';
 
     window.api.vnc
-      .open(device.host, device.vncPorta)
-      .then(({ url }) => {
-        if (!container.isConnected) return;
+      .open(device.host, device.vncPorta, device.id)
+      .then((res) => {
+        const url = res.url;
+        if (!container.isConnected || !visivel || Mon.pausados.has(device.id)) {
+          reagendar();
+          return;
+        }
         container.innerHTML = '';
         const screen = el('div', { class: 'mon-live-screen' });
         container.appendChild(screen);
-        screen.style.width = (container.offsetWidth || 280) + 'px';
-        screen.style.height = (container.offsetHeight || 180) + 'px';
+        // O tamanho vem do CSS (100% do quadradinho), não de pixels fixos: assim o noVNC
+        // reescala a imagem sozinho quando a janela é maximizada ou o menu recolhe/fixa.
 
-        const rfb = new window.RFB(screen, url, { credentials: vncCredenciais(device) });
+        const rfb = new window.RFB(screen, url, { credentials: vncCredenciais(device, res) });
+        rfbAtual = rfb;
         rfb.viewOnly = true;
         rfb.scaleViewport = true;
         rfb.background = '#000';
 
         rfb.addEventListener('connect', () => {
+          // Saiu do perfil/da tela, ou o visor completo abriu enquanto conectava: não deixa a sessão órfã.
+          if (!container.isConnected || !visivel || Mon.pausados.has(device.id)) {
+            try {
+              rfb.disconnect();
+            } catch (_) {}
+            return;
+          }
+          falhas = 0; // conectou: zera o recuo
           Mon.live.set(device.id, rfb);
+          window.api.monitor.touch(device.id).catch(() => {}); // VNC respondeu: a máquina está ligada
           // Captura resolução do canvas para a stats bar
           setTimeout(() => {
             const cv = screen.querySelector('canvas');
@@ -1781,27 +2059,58 @@ function startLive(device, container, card) {
             }
           }, 1200);
         });
-        rfb.addEventListener('disconnect', () => {
-          if (Mon.live.get(device.id) === rfb) Mon.live.delete(device.id);
-          if (container.isConnected) {
-            container.innerHTML = '<div class="mon-live-msg">reconectando…</div>';
-            setTimeout(connect, RECONNECT_MS);
-          }
-        });
+        // O noVNC dispara "securityfailure" tanto quando a SENHA é recusada quanto quando o
+        // servidor recusa a conexão antes de pedir senha, e logo depois "disconnect".
+        // Aqui só anotamos; quem decide qual dos dois casos é o "disconnect" (pela sonda).
+        let falhaSeg = false;
         rfb.addEventListener('securityfailure', () => {
-          if (container.isConnected)
-            container.innerHTML = '<div class="mon-live-msg err">senha VNC?</div>';
+          falhaSeg = true;
+        });
+        rfb.addEventListener('disconnect', async () => {
+          if (rfbAtual === rfb) rfbAtual = null;
+          if (Mon.live.get(device.id) === rfb) Mon.live.delete(device.id);
+          if (!container.isConnected) {
+            encerrar();
+            return;
+          }
+          if (!visivel) return; // pausado de propósito (fora da tela)
+          if (falhaSeg) {
+            let r = null;
+            try {
+              r = await window.api.vnc.probe(device.host, device.vncPorta);
+            } catch (_) {
+              /* sem resposta */
+            }
+            if (!container.isConnected) return;
+            const recusou = !!(r && r.stage === 'security' && r.reason); // recusa ANTES de pedir senha
+            if (!recusou) {
+              // O servidor aceita conexões (pede senha): então é a senha que está errada.
+              // Não insistimos: cada tentativa errada conta contra o bloqueio do servidor.
+              parou = true;
+              Mon.senhaRuim.add(chave);
+              container.innerHTML =
+                '<div class="mon-live-msg err">senha VNC incorreta<br>(corrija no cadastro)</div>';
+              return;
+            }
+            container.innerHTML =
+              '<div class="mon-live-msg err">recusado pelo servidor<br>(tenta de novo em breve)</div>';
+            reagendar();
+            return;
+          }
+          container.innerHTML = Mon.pausados.has(device.id)
+            ? '<div class="mon-live-msg">em uso no visor completo</div>'
+            : '<div class="mon-live-msg">reconectando…</div>';
+          reagendar();
         });
       })
       .catch(() => {
-        if (container.isConnected) {
-          container.innerHTML = '<div class="mon-live-msg">reconectando…</div>';
-          setTimeout(connect, RECONNECT_MS);
-        }
+        if (!container.isConnected) return;
+        container.innerHTML = '<div class="mon-live-msg">reconectando…</div>';
+        reagendar();
       });
   }
 
-  setTimeout(connect, 1500);
+  agendar(1500);
 }
 
 function stopAllLive() {
@@ -1875,13 +2184,13 @@ function showCardMenu(x, y, device, card) {
       () => openDetailsDialog(device, entry)
     )
   );
-  menu.appendChild(
-    item(
-      'Editar',
-      '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
-      () => openItemForm('maquina', device)
-    )
+  const editar = item(
+    'Editar',
+    '<path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>',
+    () => openItemForm('maquina', device)
   );
+  editar.classList.add('js-write');
+  menu.appendChild(editar);
   menu.appendChild(sep());
   menu.appendChild(
     item(
@@ -1897,16 +2206,18 @@ function showCardMenu(x, y, device, card) {
       () => captureScreen(device, card)
     )
   );
-  menu.appendChild(
-    item(
-      'Abrir pasta de capturas',
-      '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>',
-      () =>
-        window.api.capture.openFolder().then((r) => {
-          if (r && !r.ok) alert('Não foi possível abrir a pasta: ' + (r.error || 'erro'));
-        })
-    )
-  );
+  // a pasta de capturas é do PC do operador: no navegador a captura vai para Downloads
+  if (!State.web)
+    menu.appendChild(
+      item(
+        'Abrir pasta de capturas',
+        '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>',
+        () =>
+          window.api.capture.openFolder().then((r) => {
+            if (r && !r.ok) alert('Não foi possível abrir a pasta: ' + (r.error || 'erro'));
+          })
+      )
+    );
   menu.appendChild(
     item(
       'Ctrl+Alt+Del',
@@ -1935,6 +2246,22 @@ function showCardMenu(x, y, device, card) {
       )
     );
   }
+  menu.appendChild(sep());
+  menu.appendChild(
+    item(
+      'Bloquear tela',
+      '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
+      () => runAction(device, 'lock', 'Bloquear a tela de')
+    )
+  );
+  menu.appendChild(
+    item(
+      'Fazer logoff',
+      '<path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>',
+      () => runAction(device, 'logoff', 'Fazer logoff em'),
+      true
+    )
+  );
   menu.appendChild(sep());
   menu.appendChild(
     item(
@@ -1969,6 +2296,7 @@ function showCardMenu(x, y, device, card) {
     )
   );
 
+  if (State.role === 'leitura') [...menu.children].slice(1).forEach((c) => c.remove()); // perfil leitura: só "Detalhes"
   menu.style.left = '0px';
   menu.style.top = '0px';
   document.body.appendChild(menu);
@@ -2066,16 +2394,18 @@ function promptSectorMessage(setor) {
     submitLabel: `Enviar para ${machines.length} máquinas`,
     onSubmit: async (data, close) => {
       close();
-      let ok = 0;
-      for (const m of machines) {
-        const r = await window.api.action('message', m.host, { text: data.text });
-        if (r && r.ok) ok++;
-      }
-      flashSaved(`Enviado: ${ok}/${machines.length} máquinas — setor ${setor}`);
+      // em paralelo (até 8 por vez) e com o resultado de cada máquina
+      const r = await window.api.actionBatch(
+        'message',
+        machines.map((m) => m.id),
+        { text: data.text }
+      );
+      flashSaved(`Enviado: ${r.okCount}/${r.total} máquinas — setor ${setor}`);
       addHistory({
         tipo: 'Ação remota',
-        alvo: `Mensagem setor ${setor} (${ok}/${machines.length})`
+        alvo: `Mensagem setor ${setor} (${r.okCount}/${r.total})`
       });
+      if (r.failCount) mostrarResultadoLote('Mensagem', r);
     }
   });
 }
@@ -2097,7 +2427,11 @@ async function runAction(device, type, label) {
   }
   const r = await window.api.action(type, device.host, {});
   if (r && r.ok) {
-    flashSaved(`${label} enviado`);
+    flashSaved(
+      r.out && (type === 'lock' || type === 'logoff')
+        ? `${device.nome}: ${r.out}`
+        : `${label} enviado`
+    );
     addHistory({ tipo: 'Ação remota', alvo: `${label} ${device.nome}` });
   } else {
     alert(`Falha ao ${label.toLowerCase()}: ${(r && r.err) || 'erro desconhecido'}`);
@@ -2159,7 +2493,60 @@ function promptMessage(device) {
 
 /* --------------------- visualizador VNC (noVNC) --------------------- */
 
+// Explica por que a tela VNC não abriu, a partir da sonda passiva do processo principal
+// (conecta, lê o que o servidor responde e fecha; não tenta senha).
+// r = resultado de window.api.vnc.probe(); demorou = a conexão ficou pendurada (15 s).
+function htmlFalhaVnc(device, porta, r, demorou) {
+  const alvo = `<b>${esc(device.host)}:${esc(porta)}</b>`;
+  const titulo = `Não foi possível mostrar a tela de ${alvo}.`;
+  if (!r) {
+    return `${titulo}<br><br>Não consegui descobrir o motivo. Confira se a máquina está ligada e se o servidor VNC está rodando.`;
+  }
+  if (r.stage === 'tcp') {
+    if (r.error === 'ECONNREFUSED') {
+      return `${titulo}<br><br>A máquina respondeu, mas <b>nenhum servidor VNC está escutando</b> na porta ${esc(porta)}. Confira se o serviço VNC está rodando nela e se a porta do cadastro está certa.`;
+    }
+    return `${titulo}<br><br><b>Sem resposta</b> na porta ${esc(porta)} (${esc(r.error)}). A máquina pode estar desligada, o IP pode estar errado ou um firewall pode estar bloqueando a porta.`;
+  }
+  if (r.stage === 'banner') {
+    return `${titulo}<br><br>A porta responde, mas <b>não parece ser um servidor VNC</b>. Confira a porta no cadastro.`;
+  }
+  if (r.stage === 'security' && r.reason) {
+    return `${titulo}<br><br>O servidor VNC está no ar, mas <b>recusou esta conexão</b> antes mesmo de pedir a senha: “${esc(r.reason)}”.<br><br>Isso normalmente <b>não é erro de senha</b>, e sim uma regra do servidor: <b>lista de IPs permitidos</b>, <b>bloqueio temporário depois de várias senhas erradas</b> ou <b>outro visualizador já conectado</b>. Se for bloqueio, costuma passar sozinho em alguns minutos.`;
+  }
+  if (r.ok) {
+    return `${titulo}<br><br>O servidor VNC está no ar e aceita conexões${r.precisaSenha ? ' (pede senha)' : ''}. ${demorou ? 'A conexão está demorando demais.' : 'A conexão caiu na hora do login.'} Tente de novo e confira a senha do cadastro.`;
+  }
+  return `${titulo}<br><br>O servidor VNC encerrou a conexão sem explicar o motivo (${esc(r.error || 'desconhecido')}).`;
+}
+
+// Teclas para os atalhos do visor: [keysym X11, código de tecla DOM].
+const VNC_KEYS = {
+  win: [0xffeb, 'MetaLeft'],
+  ctrl: [0xffe3, 'ControlLeft'],
+  shift: [0xffe1, 'ShiftLeft'],
+  alt: [0xffe9, 'AltLeft'],
+  esc: [0xff1b, 'Escape'],
+  f4: [0xffc1, 'F4'],
+  r: [0x0072, 'KeyR'],
+  d: [0x0064, 'KeyD'],
+  e: [0x0065, 'KeyE']
+};
+
+// Aperta as teclas na ordem e solta na ordem inversa (como um atalho de verdade).
+function sendCombo(rfb, nomes) {
+  nomes.forEach((n) => rfb.sendKey(VNC_KEYS[n][0], VNC_KEYS[n][1], true));
+  nomes
+    .slice()
+    .reverse()
+    .forEach((n) => rfb.sendKey(VNC_KEYS[n][0], VNC_KEYS[n][1], false));
+}
+
 function openVncViewer(device) {
+  if (State.role === 'leitura') {
+    alert('Seu perfil (leitura) não permite abrir a tela da máquina.');
+    return;
+  }
   if (!device.host) {
     alert('Esta máquina não tem host configurado.');
     return;
@@ -2175,6 +2562,21 @@ function openVncViewer(device) {
   const status = el('span', { class: 'vnc-status' }, 'conectando…');
   const cadBtn = el('button', { class: 'btn' }, 'Ctrl+Alt+Del');
   const closeBtn = el('button', { class: 'btn' }, 'Fechar');
+  const roBtn = el(
+    'button',
+    {
+      class: 'btn',
+      title: 'Alterna entre controlar a máquina e só olhar (cliques e teclas não são enviados)'
+    },
+    'Só olhar'
+  );
+  const atalhosBtn = el('button', { class: 'btn', title: 'Atalhos do Windows' }, 'Atalhos ▾');
+  const capBtn = el(
+    'button',
+    { class: 'btn', title: 'Salva a tela atual como imagem (.png)' },
+    'Captura'
+  );
+  const fsBtn = el('button', { class: 'btn', title: 'Tela cheia' }, 'Tela cheia');
 
   const head = el('div', { class: 'vnc-head' });
   head.appendChild(el('span', { class: 'vnc-title' }, esc(device.nome)));
@@ -2185,6 +2587,10 @@ function openVncViewer(device) {
     { class: 'btn', title: 'Mostra a tela sem reduzir: fica mais nítida, com barra de rolagem' },
     'Tamanho real'
   );
+  tools.appendChild(roBtn);
+  tools.appendChild(atalhosBtn);
+  tools.appendChild(capBtn);
+  tools.appendChild(fsBtn);
   tools.appendChild(zoomBtn);
   tools.appendChild(cadBtn);
   tools.appendChild(closeBtn);
@@ -2221,12 +2627,24 @@ function openVncViewer(device) {
     connected = false,
     timer = null,
     modoReal = false;
+  let falhaSeg = null; // motivo informado pelo servidor numa falha de segurança (null = não houve)
+  let esperandoSenha = false,
+    cancelado = false,
+    desconectado = false;
   const cleanup = () => {
     if (timer) clearTimeout(timer);
     try {
-      if (rfb) rfb.disconnect();
-    } catch (_) {}
+      if (rfb && !desconectado) rfb.disconnect();
+    } catch (_) {} // evita desconectar um RFB já desconectado
     rfb = null;
+    Mon.pausados.delete(device.id); // a miniatura ao vivo desta máquina pode voltar
+    window.dispatchEvent(new CustomEvent('visor-fechado', { detail: device.id }));
+    closeCtxMenu();
+    if (document.fullscreenElement) {
+      try {
+        document.exitFullscreen();
+      } catch (_) {}
+    }
     back.remove();
     document.removeEventListener('keydown', onEsc);
   };
@@ -2237,12 +2655,93 @@ function openVncViewer(device) {
   closeBtn.onclick = cleanup;
   // (no modo VNC NÃO fechamos ao clicar no fundo — evita encerrar a sessão sem querer)
 
-  window.api.vnc
-    .open(device.host, device.vncPorta)
-    .then(({ url }) => {
-      rfb = new window.RFB(canvasHost, url, { credentials: vncCredenciais(device) });
+  // Uma sessão por máquina: o servidor VNC costuma aceitar um só visualizador. A miniatura
+  // ao vivo desta máquina sai de cena (e volta sozinha quando este visor fecha).
+  Mon.pausados.add(device.id);
+  const miniatura = Mon.live.get(device.id);
+  if (miniatura) {
+    try {
+      miniatura.disconnect();
+    } catch (_) {}
+    Mon.live.delete(device.id);
+  }
+
+  new Promise((r) => setTimeout(r, miniatura ? 400 : 0)) // dá tempo de o servidor liberar a sessão
+    .then(() =>
+      back.isConnected ? window.api.vnc.open(device.host, device.vncPorta, device.id) : null
+    )
+    .then((res) => {
+      if (!res) return; // fechado antes de abrir
+      const { url } = res;
+      rfb = new window.RFB(canvasHost, url, {
+        credentials: vncCredenciais(device, res)
+      });
       rfb.scaleViewport = true;
       rfb.background = '#000';
+
+      // Só olhar: alterna o envio de cliques/teclas para a máquina.
+      roBtn.onclick = () => {
+        if (!rfb) return;
+        rfb.viewOnly = !rfb.viewOnly;
+        roBtn.textContent = rfb.viewOnly ? 'Controlar' : 'Só olhar';
+        roBtn.classList.toggle('btn-primary', rfb.viewOnly);
+        setStatus(rfb.viewOnly ? 'conectado · somente leitura' : 'conectado · controle ativo');
+      };
+
+      // Atalhos do Windows (enviados como teclas pelo VNC).
+      atalhosBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        closeCtxMenu();
+        if (!rfb || !connected) {
+          flashSaved('Conecte primeiro');
+          return;
+        }
+        const menu = el('div', { class: 'ctx-menu' });
+        [
+          ['Menu Iniciar (Win)', ['win']],
+          ['Executar (Win+R)', ['win', 'r']],
+          ['Área de trabalho (Win+D)', ['win', 'd']],
+          ['Explorador de arquivos (Win+E)', ['win', 'e']],
+          ['Gerenciador de Tarefas (Ctrl+Shift+Esc)', ['ctrl', 'shift', 'esc']],
+          ['Fechar janela (Alt+F4)', ['alt', 'f4']]
+        ].forEach(([rotulo, teclas]) => {
+          const b = el('button', {}, esc(rotulo));
+          b.onclick = () => {
+            closeCtxMenu();
+            if (rfb) sendCombo(rfb, teclas);
+          };
+          menu.appendChild(b);
+        });
+        const r = atalhosBtn.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 260)) + 'px';
+        menu.style.top = r.bottom + 4 + 'px';
+        document.body.appendChild(menu);
+        setTimeout(() => document.addEventListener('click', closeCtxMenu, { once: true }), 0);
+      };
+
+      // Captura da tela atual (.png)
+      capBtn.onclick = () => {
+        const cv = canvasHost.querySelector('canvas');
+        if (!cv || !connected) {
+          flashSaved('Nada para capturar ainda');
+          return;
+        }
+        try {
+          const a = document.createElement('a');
+          a.href = cv.toDataURL('image/png');
+          a.download = `tela_${String(device.nome).replace(/[^\w.-]+/g, '_')}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
+          a.click();
+          flashSaved('Captura salva');
+        } catch (e) {
+          alert('Não foi possível capturar a tela: ' + e.message);
+        }
+      };
+
+      // Tela cheia (a janela toda: assim o menu de atalhos continua visível)
+      fsBtn.onclick = () => {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else document.documentElement.requestFullscreen().catch(() => {});
+      };
 
       // Alterna entre ajustar à janela (reduz, pode borrar) e tamanho real (1:1, nítido).
       zoomBtn.onclick = () => {
@@ -2257,19 +2756,44 @@ function openVncViewer(device) {
         connected = true;
         setStatus('conectado · controle ativo');
         setOverlay(null);
+        window.api.monitor.touch(device.id).catch(() => {}); // VNC respondeu: a máquina está ligada
       });
-      rfb.addEventListener('disconnect', (e) => {
-        const clean = e.detail && e.detail.clean;
-        setStatus(clean ? 'desconectado' : 'conexão perdida');
-        if (!connected) {
+      rfb.addEventListener('disconnect', async (e) => {
+        desconectado = true;
+        if (timer) clearTimeout(timer); // o aviso de 15 s não deve sobrescrever o resultado
+        if (!back.isConnected) return; // o utilizador fechou a janela: nada a mostrar
+        if (connected) {
+          const clean = e.detail && e.detail.clean;
+          setStatus(clean ? 'desconectado' : 'conexão perdida');
+          setOverlay(`<div class="vnc-omsg">Conexão encerrada.</div>`);
+          return;
+        }
+        if (cancelado) return; // a mensagem de cancelamento já está na tela
+        // Não conectou: pergunta ao processo principal o que o servidor responde (sem
+        // tentar senha) para mostrar o motivo real em vez de um palpite.
+        setStatus('sem conexão');
+        setOverlay('<div class="vnc-omsg">Verificando o que aconteceu…</div>');
+        let r = null;
+        try {
+          r = await window.api.vnc.probe(device.host, device.vncPorta);
+        } catch (_) {
+          /* mensagem genérica */
+        }
+        if (!back.isConnected) return; // a janela foi fechada enquanto isso
+        const recusou = !!(r && r.stage === 'security' && r.reason); // recusa ANTES de pedir senha
+        if (falhaSeg !== null && !recusou) {
+          // O servidor aceita conexões (pede senha) e a autenticação falhou: senha incorreta.
+          setStatus('falha de autenticação');
+          const motivo = falhaSeg ? ` (${esc(falhaSeg)})` : '';
           setOverlay(
-            `<div class="vnc-omsg vnc-err">Não foi possível mostrar a tela de <b>${esc(device.host)}:${esc(porta)}</b>.<br><br>A máquina pode estar online (monitoramento ok), mas <b>sem servidor VNC</b> rodando ou com a <b>porta ${esc(porta)} bloqueada</b>.</div>`
+            `<div class="vnc-omsg vnc-err">O servidor recusou a senha${motivo}.<br><br>Confira a <b>senha do VNC</b> no cadastro desta máquina (maiúsculas e minúsculas contam).</div>`
           );
         } else {
-          setOverlay(`<div class="vnc-omsg">Conexão encerrada.</div>`);
+          setOverlay(`<div class="vnc-omsg vnc-err">${htmlFalhaVnc(device, porta, r)}</div>`);
         }
       });
       rfb.addEventListener('credentialsrequired', () => {
+        esperandoSenha = true; // sem senha cadastrada: aguarda o utilizador digitar
         openModal({
           title: 'Senha do VNC',
           fields: [
@@ -2284,29 +2808,47 @@ function openVncViewer(device) {
           submitLabel: 'Conectar',
           onSubmit: (d, close) => {
             close();
+            esperandoSenha = false;
             rfb.sendCredentials({ password: d.pw });
+          },
+          onClose: () => {
+            // cancelou sem digitar a senha
+            if (connected || !rfb) return;
+            cancelado = true;
+            setStatus('cancelado');
+            setOverlay(
+              '<div class="vnc-omsg">Conexão cancelada: a senha do VNC não foi informada.</div>'
+            );
+            try {
+              rfb.disconnect();
+            } catch (_) {}
           }
         });
       });
-      rfb.addEventListener('securityfailure', () => {
-        setStatus('falha de autenticação');
-        setOverlay(
-          '<div class="vnc-omsg vnc-err">Falha de autenticação — a senha do VNC parece incorreta.</div>'
-        );
+      // O noVNC dispara "securityfailure" tanto quando a SENHA é recusada quanto quando o
+      // servidor recusa a conexão antes de pedir senha, e logo depois "disconnect". Aqui
+      // só anotamos o motivo; quem decide qual dos dois casos é o "disconnect" (pela sonda).
+      rfb.addEventListener('securityfailure', (e) => {
+        falhaSeg = (e.detail && e.detail.reason) || '';
+        if (timer) clearTimeout(timer);
       });
 
       cadBtn.onclick = () => {
         if (rfb) rfb.sendCtrlAltDel();
       };
 
-      // sem resposta em 15s
-      timer = setTimeout(() => {
-        if (!connected) {
-          setStatus('sem resposta');
-          setOverlay(
-            `<div class="vnc-omsg vnc-err">Sem resposta de <b>${esc(device.host)}:${esc(porta)}</b> após 15s.<br><br>A porta VNC (${esc(porta)}) parece fechada ou não há servidor VNC nessa máquina.</div>`
-          );
+      // Sem resposta em 15 s: a conexão ficou pendurada (nem conectou nem falhou).
+      timer = setTimeout(async () => {
+        if (connected || falhaSeg !== null || esperandoSenha || cancelado) return;
+        setStatus('sem resposta');
+        let r = null;
+        try {
+          r = await window.api.vnc.probe(device.host, device.vncPorta);
+        } catch (_) {
+          /* mensagem genérica */
         }
+        if (!back.isConnected || connected) return;
+        setOverlay(`<div class="vnc-omsg vnc-err">${htmlFalhaVnc(device, porta, r, true)}</div>`);
       }, 15000);
     })
     .catch((err) => {
@@ -2384,9 +2926,11 @@ function validarPerfilAberto() {
 function selecionarPerfil(setor) {
   stopAllLive();
   Mon.openGroup = setor;
+  Mon.sel.clear(); // a seleção vale só para o perfil em que foi feita
   renderMonChips();
   renderMonContent();
   updateMonSearchState();
+  updateBatchBar();
 }
 
 function updateMonSearchState() {
@@ -2396,6 +2940,197 @@ function updateMonSearchState() {
   s.placeholder = Mon.openGroup
     ? `Buscar máquina em ${Mon.openGroup}…`
     : 'Escolha um perfil para buscar';
+  (Mon._ctl || []).forEach((c) => {
+    c.disabled = !Mon.openGroup;
+  }); // filtro, ordem e seleção: só dentro de um perfil
+  if (!Mon.openGroup && Mon.selMode) setSelMode(false);
+}
+
+/* ----- filtro por situação, busca e ordem (sem recriar os quadradinhos) ----- */
+
+function applyMonFilters() {
+  const wrap = document.getElementById('monGroups');
+  if (!wrap) return;
+  const q = Mon.search.trim().toLowerCase();
+  let vis = 0,
+    total = 0;
+  wrap.querySelectorAll('.mon-card').forEach((card) => {
+    total++;
+    const e = Mon.state[card.dataset.id];
+    let ok = !q || (card.dataset.q || '').includes(q);
+    if (ok && Mon.statusFilter !== 'all') {
+      const verificada = !!(e && e.lastCheck);
+      if (Mon.statusFilter === 'online') ok = verificada && !!e.online;
+      else if (Mon.statusFilter === 'offline') ok = verificada && !e.online;
+      else if (Mon.statusFilter === 'alerta') ok = monAlertas(e).length > 0;
+    }
+    card.hidden = !ok; // escondido = fora da tela: a transmissão VNC dele pausa sozinha
+    if (ok) vis++;
+    else if (Mon.sel.delete(card.dataset.id)) {
+      // escondida não pode ficar selecionada
+      const k = card.querySelector('.mc-check');
+      if (k) k.checked = false;
+      card.classList.remove('selecionado');
+    }
+  });
+  const nenhum = wrap.querySelector('.mon-filter-empty');
+  if (nenhum) nenhum.hidden = !(total > 0 && vis === 0);
+  const info = document.getElementById('monFiltroInfo');
+  if (info) info.textContent = q || Mon.statusFilter !== 'all' ? `${vis} de ${total} máquinas` : '';
+  updateBatchBar();
+}
+
+function sortMonCards(grid) {
+  grid = grid || document.querySelector('#monGroups .mon-grid');
+  if (!grid) return;
+  const val = (c) => {
+    const e = Mon.state[c.dataset.id] || {};
+    switch (Mon.sort) {
+      case 'status':
+        return e.lastCheck ? (e.online ? 1 : 0) : 2; // offline primeiro
+      case 'cpu':
+        return -(e.cpu != null ? e.cpu : -1);
+      case 'ram':
+        return -(e.ram != null ? e.ram : -1);
+      case 'disco':
+        return e.diskFree != null ? e.diskFree : 1e9;
+      default:
+        return 0;
+    }
+  };
+  const nome = (c) => (c.querySelector('.mc-name') || {}).textContent || '';
+  [...grid.children]
+    .sort((a, b) => val(a) - val(b) || nome(a).localeCompare(nome(b), 'pt-BR'))
+    .forEach((c) => grid.appendChild(c));
+}
+
+/* ----- seleção e ações em lote ----- */
+
+function updateBatchBar() {
+  const bar = document.getElementById('monBatch');
+  if (!bar) return;
+  bar.hidden = !Mon.selMode;
+  const n = Mon.sel.size;
+  const c = bar.querySelector('[data-bcount]');
+  if (c) c.textContent = `${n} selecionada${n === 1 ? '' : 's'}`;
+  bar.querySelectorAll('[data-bact]').forEach((b) => {
+    b.disabled = n === 0;
+  });
+}
+
+function setSelMode(on) {
+  Mon.selMode = on;
+  if (!on) Mon.sel.clear();
+  const wrap = document.getElementById('monGroups');
+  if (wrap) {
+    wrap.classList.toggle('sel-mode', on);
+    wrap.querySelectorAll('.mon-card').forEach((c) => {
+      const s = Mon.sel.has(c.dataset.id);
+      const k = c.querySelector('.mc-check');
+      if (k) k.checked = s;
+      c.classList.toggle('selecionado', s);
+    });
+  }
+  const b = document.getElementById('monSelBtn');
+  if (b) {
+    b.classList.toggle('btn-primary', on);
+    b.textContent = on ? 'Sair da seleção' : 'Selecionar';
+  }
+  updateBatchBar();
+}
+
+function selecionarTodasVisiveis(on) {
+  document.querySelectorAll('#monGroups .mon-card').forEach((c) => {
+    const marcar = on && !c.hidden;
+    if (marcar) Mon.sel.add(c.dataset.id);
+    else Mon.sel.delete(c.dataset.id);
+    const k = c.querySelector('.mc-check');
+    if (k) k.checked = marcar;
+    c.classList.toggle('selecionado', marcar);
+  });
+  updateBatchBar();
+}
+
+// Resultado por máquina de uma ação em lote.
+function mostrarResultadoLote(titulo, r) {
+  const back = el('div', { class: 'modal-backdrop' });
+  const modal = el('div', { class: 'modal' });
+  modal.style.maxWidth = '580px';
+  const linhas = r.details
+    .map(
+      (d) =>
+        `<div class="lote-linha ${d.ok ? 'ok' : 'falha'}"><span>${d.ok ? '✔' : '✘'}</span><strong>${esc(d.nome || d.host)}</strong>` +
+        `<small>${esc(d.ok ? d.out || 'ok' : d.err || 'falhou')}</small></div>`
+    )
+    .join('');
+  modal.innerHTML = `
+    <div class="modal-head"><h3>${esc(titulo)}: ${r.okCount} de ${r.total} com sucesso</h3><button class="x" title="Fechar">&times;</button></div>
+    <div class="modal-body" style="display:block;max-height:60vh;overflow:auto">${linhas || '<p class="muted">Nenhuma máquina.</p>'}</div>
+    <div class="modal-foot"></div>`;
+  back.appendChild(modal);
+  document.body.appendChild(back);
+  const close = () => {
+    back.remove();
+    document.removeEventListener('keydown', onEsc);
+  };
+  function onEsc(e) {
+    if (e.key === 'Escape') close();
+  }
+  document.addEventListener('keydown', onEsc);
+  modal.querySelector('.x').onclick = close;
+  back.addEventListener('click', (e) => {
+    if (e.target === back) close();
+  });
+  const ok = el('button', { class: 'btn btn-primary' }, 'Fechar');
+  ok.onclick = close;
+  modal.querySelector('.modal-foot').appendChild(ok);
+}
+
+function acaoEmLote(type, rotulo) {
+  const ids = [...Mon.sel].filter((id) => State.db.devices.some((d) => d.id === id && d.host));
+  if (!ids.length) return;
+  const nomes = ids
+    .map((id) => (State.db.devices.find((d) => d.id === id) || {}).nome)
+    .filter(Boolean);
+  const resumo =
+    nomes.slice(0, 8).join(', ') + (nomes.length > 8 ? ` e mais ${nomes.length - 8}` : '');
+
+  const executar = async (opts) => {
+    flashSaved(`${rotulo} ${ids.length} máquina(s)…`);
+    let r;
+    try {
+      r = await window.api.actionBatch(type, ids, opts || {});
+    } catch (e) {
+      alert('Falha ao executar a ação em lote: ' + ((e && e.message) || 'erro'));
+      return;
+    }
+    addHistory({
+      tipo: 'Ação remota',
+      alvo: `${rotulo} em lote (${r.okCount}/${r.total}): ${resumo}`
+    });
+    flashSaved(`${r.okCount} de ${r.total} com sucesso`);
+    mostrarResultadoLote(rotulo, r);
+  };
+
+  if (type === 'message') {
+    openModal({
+      title: `Mensagem para ${ids.length} máquina(s)`,
+      message: resumo,
+      fields: [
+        { name: 'text', label: 'Texto da mensagem', type: 'textarea', full: true, required: true }
+      ],
+      submitLabel: `Enviar para ${ids.length}`,
+      onSubmit: (d, close) => {
+        close();
+        executar({ text: d.text });
+      }
+    });
+  } else {
+    confirmDialog(
+      `${rotulo} ${ids.length} máquina(s): ${resumo}? A ação vale para as máquinas remotas.`,
+      () => executar()
+    );
+  }
 }
 
 // Barra de perfis no topo: "Visão geral" + um chip por setor.
@@ -2447,8 +3182,10 @@ function renderMonContent() {
 // as telas ao vivo); na visão geral redesenha o relatório.
 function onMonUpdate() {
   renderMonChips();
-  if (Mon.openGroup) updateAllCards();
-  else renderMonContent();
+  if (Mon.openGroup) {
+    updateAllCards();
+    applyMonFilters();
+  } else renderMonContent();
 }
 
 // Atualiza telemetria/status sem recriar o DOM (preserva telas ao vivo).
@@ -2472,25 +3209,28 @@ function renderMonPerfil(wrap, setor) {
     )
   );
 
-  const q = Mon.search.toLowerCase();
-  const visiveis = list.filter(
-    (d) =>
-      d.host && (!q || (d.nome + ' ' + d.host + ' ' + (d.usuario || '')).toLowerCase().includes(q))
-  );
-  if (visiveis.length) {
+  // Todas as máquinas com host viram quadradinho; busca e filtro só escondem (applyMonFilters).
+  const comHost = list.filter((d) => d.host);
+  if (comHost.length) {
     const grid = el('div', { class: 'mon-grid' });
-    visiveis.forEach((d) => grid.appendChild(buildMonCard(d)));
+    comHost.forEach((d) => grid.appendChild(buildMonCard(d)));
     wrap.appendChild(grid);
+    sortMonCards(grid);
   } else {
     wrap.appendChild(
-      el(
-        'div',
-        { class: 'empty' },
-        `<p>${q ? 'Nenhuma máquina encontrada para a busca.' : 'Nenhuma máquina com host neste perfil.'}</p>`
-      )
+      el('div', { class: 'empty' }, '<p>Nenhuma máquina com host neste perfil.</p>')
     );
   }
+  wrap.appendChild(
+    el(
+      'div',
+      { class: 'empty mon-filter-empty', hidden: '' },
+      '<p>Nenhuma máquina corresponde à busca ou ao filtro.</p>'
+    )
+  );
   appendSemHost(wrap, list);
+  wrap.classList.toggle('sel-mode', Mon.selMode);
+  applyMonFilters();
 }
 
 function appendSemHost(wrap, machines) {
@@ -2723,12 +3463,82 @@ function renderMonitoramento(root) {
   Mon._search = searchInput;
   const groupsWrap = el('div', { id: 'monGroups' });
   let searchTimer = null;
+  // A busca só esconde/mostra os quadradinhos: não recria nada, então as telas ao vivo seguem conectadas.
   searchInput.oninput = () => {
     Mon.search = searchInput.value;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => renderMonContent(), 300);
+    searchTimer = setTimeout(() => applyMonFilters(), 150);
   };
   search.appendChild(searchInput);
+
+  // filtro por situação e ordenação (só valem dentro de um perfil)
+  const statusSel = el('select', { id: 'monStatusSel', title: 'Filtrar por situação' });
+  [
+    ['all', 'Todas'],
+    ['online', 'Online'],
+    ['offline', 'Offline'],
+    ['alerta', 'Com alerta']
+  ].forEach(([v, t]) => {
+    const o = el('option', { value: v }, t);
+    if (Mon.statusFilter === v) o.selected = true;
+    statusSel.appendChild(o);
+  });
+  statusSel.onchange = () => {
+    Mon.statusFilter = statusSel.value;
+    applyMonFilters();
+  };
+  const sortSel = el('select', { id: 'monSortSel', title: 'Ordenar os quadradinhos' });
+  [
+    ['nome', 'Ordem: nome'],
+    ['status', 'Ordem: offline primeiro'],
+    ['cpu', 'Ordem: mais CPU'],
+    ['ram', 'Ordem: mais RAM'],
+    ['disco', 'Ordem: menos disco']
+  ].forEach(([v, t]) => {
+    const o = el('option', { value: v }, t);
+    if (Mon.sort === v) o.selected = true;
+    sortSel.appendChild(o);
+  });
+  sortSel.onchange = () => {
+    Mon.sort = sortSel.value;
+    sortMonCards();
+  };
+  const filtroInfo = el('span', { class: 'mon-info', id: 'monFiltroInfo' });
+  const selBtn = el(
+    'button',
+    {
+      class: 'btn js-act',
+      id: 'monSelBtn',
+      title:
+        'Marcar várias máquinas para reiniciar, desligar, bloquear, enviar mensagem ou fazer logoff de uma vez'
+    },
+    'Selecionar'
+  );
+  selBtn.onclick = () => setSelMode(!Mon.selMode);
+  const repBtn = (rotulo, formato) => {
+    const b = el(
+      'button',
+      {
+        class: 'btn',
+        title:
+          'Exporta as máquinas do perfil aberto (ou todas, na visão geral) com a telemetria atual'
+      },
+      rotulo
+    );
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await window.api.report.monitoramento(formato, Mon.openGroup);
+        if (r && r.ok) flashSaved('Exportado: ' + r.path.split('\\').pop());
+      } catch (e) {
+        alert('Falha ao exportar: ' + e.message);
+      }
+      b.disabled = false;
+    };
+    return b;
+  };
+  Mon._ctl = [statusSel, sortSel, selBtn];
+
   const countdownEl = el('span', { class: 'mon-countdown' });
   const refreshBtn = el(
     'button',
@@ -2738,9 +3548,47 @@ function renderMonitoramento(root) {
 
   toolbar.appendChild(infoEl);
   toolbar.appendChild(search);
+  toolbar.appendChild(statusSel);
+  toolbar.appendChild(sortSel);
+  toolbar.appendChild(filtroInfo);
+  toolbar.appendChild(selBtn);
+  toolbar.appendChild(repBtn('Excel', 'xlsx'));
+  toolbar.appendChild(repBtn('CSV', 'csv'));
   toolbar.appendChild(countdownEl);
   toolbar.appendChild(refreshBtn);
   root.appendChild(toolbar);
+
+  // barra de ações em lote (aparece com "Selecionar")
+  const batch = el('div', { class: 'mon-batch', id: 'monBatch', hidden: '' });
+  batch.innerHTML =
+    '<span class="mb-count" data-bcount>0 selecionadas</span>' +
+    '<button class="btn" data-ball>Marcar todas as visíveis</button>' +
+    '<button class="btn" data-bnone>Limpar</button><span class="mb-sep"></span>' +
+    [
+      ['restart', 'Reiniciar', 'Reiniciar'],
+      ['shutdown', 'Desligar', 'Desligar'],
+      ['lock', 'Bloquear tela', 'Bloquear a tela de'],
+      ['message', 'Mensagem', 'Enviar mensagem a'],
+      ['logoff', 'Logoff', 'Fazer logoff em']
+    ]
+      .map(
+        ([t, r]) =>
+          `<button class="btn${t === 'restart' || t === 'shutdown' || t === 'logoff' ? ' btn-danger' : ''}" data-bact="${t}">${r}</button>`
+      )
+      .join('');
+  batch.querySelector('[data-ball]').onclick = () => selecionarTodasVisiveis(true);
+  batch.querySelector('[data-bnone]').onclick = () => selecionarTodasVisiveis(false);
+  const ROT = {
+    restart: 'Reiniciar',
+    shutdown: 'Desligar',
+    lock: 'Bloquear a tela de',
+    message: 'Enviar mensagem a',
+    logoff: 'Fazer logoff em'
+  };
+  batch.querySelectorAll('[data-bact]').forEach((b) => {
+    b.onclick = () => acaoEmLote(b.dataset.bact, ROT[b.dataset.bact]);
+  });
+  root.appendChild(batch);
   root.appendChild(groupsWrap);
 
   updateMonSearchState();
@@ -2788,6 +3636,9 @@ function renderMonitoramento(root) {
     Mon._listener = null;
     Mon._timer = null;
     Mon._search = null;
+    Mon._ctl = null;
+    Mon.selMode = false; // seleção não atravessa telas: evita agir em máquinas fora de vista
+    Mon.sel.clear();
   };
 }
 
@@ -3649,6 +4500,24 @@ function renderConfig(root) {
   });
   themeField.appendChild(sel);
   row.appendChild(themeField);
+
+  // Menu lateral: recolhido (aparece ao clicar em ☰) ou fixo (sempre visível)
+  const menuField = el('label', { class: 'field' }, '<span>Menu lateral</span>');
+  const menuSel = el('select', { id: 'menuSel' });
+  [
+    ['recolhido', 'Recolhido (aparece ao clicar em ☰)'],
+    ['fixo', 'Fixo (sempre visível)']
+  ].forEach(([v, t]) => {
+    const o = el('option', { value: v }, t);
+    if ((State.menu.fixa ? 'fixo' : 'recolhido') === v) o.selected = true;
+    menuSel.appendChild(o);
+  });
+  menuSel.addEventListener('change', () => {
+    setMenuFixo(menuSel.value === 'fixo');
+    flashSaved('Menu salvo');
+  });
+  menuField.appendChild(menuSel);
+  row.appendChild(menuField);
   panel.appendChild(row);
   root.appendChild(panel);
 
@@ -3683,10 +4552,10 @@ function renderConfig(root) {
   root.appendChild(fp);
 
   // helper de campo numérico (0 = recurso desligado)
-  const mkNumField = (label, key) => {
+  const mkNumField = (label, key, padrao = 0) => {
     const f = el('label', { class: 'field' }, `<span>${esc(label)}</span>`);
     const inp = el('input', { type: 'number', min: '0' });
-    inp.value = s[key] ?? 0;
+    inp.value = s[key] ?? padrao;
     inp.onchange = async () => {
       State.settings = await window.api.setSettings({ [key]: Math.max(0, Number(inp.value) || 0) });
       flashSaved('Salvo');
@@ -3713,7 +4582,7 @@ function renderConfig(root) {
     el(
       'p',
       { class: 'muted' },
-      'Os alertas aparecem como notificação do Windows. Use 0 para desligar um alerta.'
+      'Os alertas aparecem como notificação do Windows (use 0 para desligar um alerta). Um quadradinho do Monitoramento fica com borda de alerta quando passa dos limites de CPU/RAM; o filtro "Com alerta" usa os mesmos valores.'
     )
   );
   const mrow = el('div', { class: 'row' });
@@ -3722,16 +4591,40 @@ function renderConfig(root) {
   mrow.appendChild(mkNumField('Alerta de máquina offline (min)', 'alertOfflineMin'));
   mrow.appendChild(mkNumField('Alerta de disco cheio (%)', 'diskAlertPct'));
   mrow.appendChild(mkNumField('Alerta de toner baixo (%)', 'tonerAlertPct'));
+  mrow.appendChild(mkNumField('Limite de CPU no Monitoramento (%)', 'cpuAlert', 90));
+  mrow.appendChild(mkNumField('Limite de RAM no Monitoramento (%)', 'ramAlert', 90));
+  const offF = el(
+    'label',
+    { class: 'field' },
+    '<span>Alertar máquina offline (no Monitoramento)</span>'
+  );
+  const offSel = el('select');
+  [
+    ['sim', 'Sim'],
+    ['nao', 'Não']
+  ].forEach(([v, t]) => {
+    const o = el('option', { value: v }, t);
+    if ((s.offlineAlert !== false ? 'sim' : 'nao') === v) o.selected = true;
+    offSel.appendChild(o);
+  });
+  offSel.onchange = async () => {
+    State.settings = await window.api.setSettings({ offlineAlert: offSel.value === 'sim' });
+    flashSaved('Salvo');
+  };
+  offF.appendChild(offSel);
+  mrow.appendChild(offF);
   mp.appendChild(mrow);
   root.appendChild(mp);
 
-  const bk = el('div', { class: 'panel' });
+  if (window.api.web) renderConfigWeb(root); // só existe no app desktop
+
+  const bk = el('div', { class: 'panel js-desktop' });
   bk.appendChild(el('h2', {}, 'Dados & Backup'));
   bk.appendChild(
     el(
       'p',
       { class: 'muted' },
-      'Os dados ficam num arquivo JSON local. Exporte regularmente para ter cópia de segurança.'
+      'Os dados ficam num arquivo JSON local. Exporte regularmente para ter cópia de segurança. "Importar (mesclar)" aceita JSON ou CSV (colunas: nome, host, porta, setor, usuário, senha) e só acrescenta o que falta; "Restaurar backup" troca tudo.'
     )
   );
   const actions = el('div', { class: 'row' });
@@ -3746,25 +4639,59 @@ function renderConfig(root) {
     if (r.ok) flashSaved('Exportado');
   });
 
+  // Mesclar: acrescenta só o que falta (máquinas por host+porta, impressoras por IP), sem apagar nada.
+  const mergeBtn = el(
+    'button',
+    {
+      class: 'btn btn-primary',
+      title:
+        'Acrescenta ao cadastro as máquinas de um arquivo JSON ou CSV, sem apagar nem duplicar nada'
+    },
+    '<svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Importar (mesclar)'
+  );
+  mergeBtn.addEventListener('click', async () => {
+    const r = await window.api.importDb('merge');
+    if (!r.ok) {
+      if (r.err) alert('Não foi possível importar: ' + r.err);
+      return;
+    }
+    State.db = r.db;
+    flashSaved('Mesclado');
+    alert(
+      `Importação concluída.\n\nAcrescentado: ${r.added.devices} equipamento(s), ${r.added.toners} toner(s), ${r.added.history} registro(s) de histórico.\nJá existiam (ignorados): ${r.skipped}.\n\nNada do que já estava cadastrado foi alterado. Uma cópia de segurança foi guardada.`
+    );
+    navigate('config');
+  });
+
+  // Restaurar: SUBSTITUI tudo pelo conteúdo do arquivo (uma cópia do estado atual é guardada antes).
   const impBtn = el(
     'button',
-    { class: 'btn' },
-    '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" transform="rotate(180 12 11)"/></svg> Importar dados'
+    {
+      class: 'btn btn-danger',
+      title: 'Troca TODOS os dados pelo conteúdo do arquivo (restaurar backup)'
+    },
+    '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" transform="rotate(180 12 11)"/></svg> Restaurar backup (substitui tudo)'
   );
-  impBtn.addEventListener('click', async () => {
-    const r = await window.api.importDb();
-    if (r.ok) {
-      State.db = r.db;
-      State.settings = await window.api.getSettings();
-      applyTheme(State.settings.theme);
-      flashSaved('Importado');
-      navigate('dashboard');
-    } else if (r.err) {
-      alert('Não foi possível importar: ' + r.err);
-    }
+  impBtn.addEventListener('click', () => {
+    confirmDialog(
+      'Restaurar um backup SUBSTITUI todos os dados atuais pelos do arquivo. Uma cópia do estado atual é guardada antes. Continuar?',
+      async () => {
+        const r = await window.api.importDb('replace');
+        if (!r.ok) {
+          if (r.err) alert('Não foi possível importar: ' + r.err);
+          return;
+        }
+        State.db = r.db;
+        State.settings = await window.api.getSettings();
+        applyTheme(State.settings.theme);
+        flashSaved('Restaurado');
+        navigate('dashboard');
+      }
+    );
   });
 
   actions.appendChild(expBtn);
+  actions.appendChild(mergeBtn);
   actions.appendChild(impBtn);
   bk.appendChild(actions);
   root.appendChild(bk);
@@ -3780,7 +4707,7 @@ function renderConfig(root) {
  * deixa isso explícito para quem cadastra o primeiro.
  */
 function renderOperadores(root, mkNumField) {
-  const box = el('div', { class: 'panel' });
+  const box = el('div', { class: 'panel js-desktop' });
   box.appendChild(el('h2', {}, 'Operadores (quem usa o app)'));
   const info = el('p', { class: 'muted' });
   box.appendChild(info);
@@ -3848,6 +4775,257 @@ function renderOperadores(root, mkNumField) {
       lista.appendChild(linha);
     });
   });
+}
+
+/* ------------- Configurações: acesso pelo navegador (só no app desktop) ------------- */
+
+function renderConfigWeb(root) {
+  const panel = el('div', { class: 'panel' });
+  panel.appendChild(el('h2', {}, 'Acesso pelo navegador (outros PCs do hospital)'));
+  const body = el('div', {});
+  panel.appendChild(body);
+  root.appendChild(panel);
+
+  // Erros do IPC vêm como "Error invoking remote method 'x': Error: mensagem"; mostra só a mensagem.
+  const erro = (e) =>
+    alert(
+      String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    );
+  const PERFIS = [
+    ['leitura', 'Leitura'],
+    ['operador', 'Operador'],
+    ['admin', 'Administrador']
+  ];
+  const nomePerfil = (r) => (PERFIS.find((p) => p[0] === r) || [r, r])[1];
+
+  function campo(rotulo, node) {
+    const f = el('label', { class: 'field' }, `<span>${esc(rotulo)}</span>`);
+    f.appendChild(node);
+    return f;
+  }
+
+  function draw(cfg) {
+    body.innerHTML = '';
+    body.appendChild(
+      el(
+        'p',
+        { class: 'muted' },
+        esc(
+          'Deixa abrir o CentralTI no navegador de outros PCs da rede do hospital, com usuário e senha. ' +
+            'Só funciona enquanto o CentralTI estiver aberto neste PC. Não é acessível pela internet: ' +
+            'só atende endereços da rede interna (ou os que você listar abaixo).'
+        )
+      )
+    );
+
+    // --- ligar/desligar e alcance ---
+    const selOn = el('select');
+    [
+      ['nao', 'Desligado'],
+      ['sim', 'Ligado']
+    ].forEach(([v, t]) => {
+      const o = el('option', { value: v }, t);
+      if ((cfg.enabled ? 'sim' : 'nao') === v) o.selected = true;
+      selOn.appendChild(o);
+    });
+    const inpPort = el('input', { type: 'number', min: '1024', max: '65535' });
+    inpPort.value = cfg.port;
+    const selBind = el('select');
+    [
+      ['todas', 'Rede do hospital'],
+      ['local', 'Somente este PC']
+    ].forEach(([v, t]) => {
+      const o = el('option', { value: v }, t);
+      if (cfg.bind === v) o.selected = true;
+      selBind.appendChild(o);
+    });
+    const inpAllow = el('input', {
+      type: 'text',
+      placeholder: 'Vazio = toda a rede interna. Ex.: 192.168.0.0/24, 192.168.1.15'
+    });
+    inpAllow.value = cfg.allow;
+    inpAllow.style.minWidth = '320px';
+
+    const row = el('div', { class: 'row' });
+    row.appendChild(campo('Acesso web', selOn));
+    row.appendChild(campo('Porta', inpPort));
+    row.appendChild(campo('Quem alcança', selBind));
+    row.appendChild(campo('IPs permitidos (opcional)', inpAllow));
+    const aplicar = el('button', { class: 'btn btn-primary' }, 'Aplicar');
+    aplicar.onclick = async () => {
+      aplicar.disabled = true;
+      try {
+        draw(
+          await window.api.web.setConfig({
+            enabled: selOn.value === 'sim',
+            port: Number(inpPort.value),
+            bind: selBind.value,
+            allow: inpAllow.value
+          })
+        );
+        flashSaved('Acesso web atualizado');
+      } catch (e) {
+        erro(e);
+        aplicar.disabled = false;
+      }
+    };
+    row.appendChild(aplicar);
+    body.appendChild(row);
+
+    // --- situação ---
+    const st = el('p', { class: 'web-status' });
+    if (cfg.running) {
+      const links = cfg.urls.length
+        ? cfg.urls
+            .map(
+              (u) =>
+                `<code>${esc(u.url)}</code>${u.dentroDaLista ? '' : ' <small>(fora da lista de IPs permitidos)</small>'}`
+            )
+            .join(' &nbsp;·&nbsp; ')
+        : '<small>nenhum endereço de rede encontrado</small>';
+      st.innerHTML = `<b class="ok-txt">● Ligado.</b> Nos outros PCs, abra: ${links}`;
+    } else if (cfg.enabled && cfg.error) {
+      st.innerHTML = `<b class="danger-txt">⚠ Não ligou:</b> ${esc(cfg.error)}`;
+    } else {
+      st.innerHTML = '<b>○ Desligado.</b>';
+    }
+    body.appendChild(st);
+    body.appendChild(
+      el(
+        'p',
+        { class: 'muted web-small' },
+        esc(
+          'Endereços aceitos agora: ' +
+            cfg.allowEfetiva.join(', ') +
+            '. Qualquer outro (inclusive Tailscale e internet) é recusado antes do login.'
+        )
+      )
+    );
+
+    // --- firewall ---
+    const cmd = `netsh advfirewall firewall add rule name="CentralTI Web" dir=in action=allow protocol=TCP localport=${cfg.port} profile=domain,private`;
+    const fw = el('div', { class: 'web-fw' });
+    fw.appendChild(
+      el(
+        'p',
+        { class: 'muted web-small' },
+        esc(
+          'Se os outros PCs não conseguirem abrir, libere a porta no firewall deste PC (PowerShell como Administrador):'
+        )
+      )
+    );
+    const code = el('code', { class: 'web-cmd' }, esc(cmd));
+    const copiar = el('button', { class: 'btn' }, 'Copiar comando');
+    copiar.onclick = () => {
+      navigator.clipboard
+        .writeText(cmd)
+        .then(() => flashSaved('Comando copiado'))
+        .catch(() => {});
+    };
+    fw.appendChild(code);
+    fw.appendChild(copiar);
+    body.appendChild(fw);
+
+    // --- usuários ---
+    body.appendChild(el('h3', { class: 'web-h3' }, `Usuários (${cfg.users.length})`));
+    if (!cfg.users.some((u) => u.role === 'admin')) {
+      body.appendChild(
+        el(
+          'p',
+          { class: 'danger-txt' },
+          esc('Cadastre pelo menos um administrador para poder ligar o acesso web.')
+        )
+      );
+    }
+    if (cfg.users.length) {
+      const tbl = el('table', { class: 'tbl' });
+      tbl.innerHTML = '<thead><tr><th>Usuário</th><th>Perfil</th><th></th></tr></thead>';
+      const tb = el('tbody');
+      cfg.users.forEach((u) => {
+        const tr = el('tr');
+        tr.innerHTML = `<td><strong>${esc(u.user)}</strong></td><td>${esc(nomePerfil(u.role))}</td><td><div class="actions"></div></td>`;
+        const acts = tr.querySelector('.actions');
+        const ed = el('button', { class: 'btn' }, 'Alterar senha / perfil');
+        ed.onclick = () =>
+          openModal({
+            title: `Alterar ${u.user}`,
+            message: 'Deixe a senha em branco para mantê-la. Trocar a senha desconecta o usuário.',
+            fields: [
+              { name: 'password', label: 'Nova senha (mínimo 8 caracteres)', type: 'password' },
+              { name: 'role', label: 'Perfil', type: 'select', options: PERFIS, default: u.role }
+            ],
+            values: { role: u.role },
+            submitLabel: 'Salvar',
+            onSubmit: async (d, close) => {
+              try {
+                draw(await window.api.web.saveUser(u.user, d.password, d.role));
+                close();
+                flashSaved('Usuário atualizado');
+              } catch (e) {
+                erro(e);
+              }
+            }
+          });
+        const rm = el('button', { class: 'btn btn-danger' }, 'Remover');
+        rm.onclick = () =>
+          confirmDialog(`Remover o usuário "${u.user}"? Ele perde o acesso na hora.`, async () => {
+            try {
+              draw(await window.api.web.deleteUser(u.user));
+              flashSaved('Usuário removido');
+            } catch (e) {
+              erro(e);
+            }
+          });
+        acts.appendChild(ed);
+        acts.appendChild(rm);
+        tb.appendChild(tr);
+      });
+      tbl.appendChild(tb);
+      body.appendChild(tbl);
+    }
+    const novo = el('button', { class: 'btn btn-primary web-novo' }, 'Novo usuário');
+    novo.onclick = () =>
+      openModal({
+        title: 'Novo usuário do acesso web',
+        fields: [
+          {
+            name: 'user',
+            label: 'Usuário (letras minúsculas, números, ponto, hífen)',
+            required: true
+          },
+          {
+            name: 'password',
+            label: 'Senha (mínimo 8 caracteres)',
+            type: 'password',
+            required: true
+          },
+          { name: 'role', label: 'Perfil', type: 'select', options: PERFIS, default: 'operador' }
+        ],
+        submitLabel: 'Criar',
+        onSubmit: async (d, close) => {
+          try {
+            draw(await window.api.web.saveUser(d.user, d.password, d.role));
+            close();
+            flashSaved('Usuário criado');
+          } catch (e) {
+            erro(e);
+          }
+        }
+      });
+    body.appendChild(novo);
+    body.appendChild(
+      el(
+        'p',
+        { class: 'muted web-small' },
+        esc(
+          'Leitura: vê status, inventário e relatórios (sem a tela VNC). Operador: também vê a tela e executa ações remotas. ' +
+            'Administrador: também altera cadastros e configurações. As senhas das máquinas nunca vão para o navegador, só são usadas ao abrir a tela.'
+        )
+      )
+    );
+  }
+
+  window.api.web.getConfig().then(draw).catch(erro);
 }
 
 /* ----------------------------- go ----------------------------- */

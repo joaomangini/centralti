@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>CentralTI — Entrar</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="login-body">
+  <main class="login-card">
+    <div class="brand-mark login-mark">CT</div>
+    <h1>CentralTI</h1>
+    <p class="muted">Gestão &amp; Monitoramento de TI</p>
+    <form id="f" autocomplete="on">
+      <label class="field"><span>Usuário</span>
+        <input id="u" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus />
+      </label>
+      <label class="field"><span>Senha</span>
+        <input id="p" name="password" type="password" autocomplete="current-password" required />
+      </label>
+      <p id="err" class="login-err" role="alert"></p>
+      <button id="b" class="btn btn-primary login-btn" type="submit">Entrar</button>
+    </form>
+  </main>
+  <script src="login.js"></script>
+</body>
+</html>

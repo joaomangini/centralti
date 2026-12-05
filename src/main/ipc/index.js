@@ -12,9 +12,9 @@ function registerAll(ctx) {
   require('./printers').register(ctx);
   require('./whatsapp').register(ctx);
   require('./system').register(ctx);
-  require('./license').register(ctx);
   require('./auth').register(ctx);
   require('./ad').register(ctx);
+  require('./web').register(ctx);
 }
 
 module.exports = { registerAll };

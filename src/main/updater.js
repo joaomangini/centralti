@@ -118,7 +118,7 @@ function startUpdater({ dialog, getMainWindow, isDev }) {
   };
 
   // Não verifica no instante do arranque: o app já faz bastante coisa aí
-  // (migrações, ACL, licença, monitor). Espera um pouco.
+  // (migrações, ACL, monitor). Espera um pouco.
   setTimeout(verificar, 60 * 1000);
   timer = setInterval(verificar, INTERVALO_MS);
   logger.info('[update] ligado, a verificar em', UPDATE_FEED_URL);

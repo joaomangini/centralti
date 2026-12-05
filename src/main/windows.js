@@ -3,7 +3,7 @@
 const path = require('path');
 
 /**
- * Criação das janelas do app (principal e de ativação de licença).
+ * Criação das janelas do app.
  *
  * @param {{
  *   BrowserWindow: typeof import('electron').BrowserWindow,
@@ -65,35 +65,7 @@ function createWindows({ BrowserWindow, appRoot, isDev, isShoot, appState, onMai
     });
   }
 
-  function createActivationWindow(lic) {
-    appState.licenseWindow = new BrowserWindow({
-      width: 540,
-      height: 700,
-      resizable: false,
-      backgroundColor: '#0f1422',
-      title: 'Ativar CentralTI',
-      icon: iconPath,
-      webPreferences: {
-        preload: preloadPath,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true
-      }
-    });
-    appState.licenseWindow.setMenuBarVisibility(false);
-    lockDown(appState.licenseWindow);
-    appState.licenseWindow.loadFile(path.join(appRoot, 'src', 'renderer', 'activation.html'));
-    appState.licenseWindow.webContents.on('did-finish-load', () => {
-      if (appState.licenseWindow && !appState.licenseWindow.isDestroyed()) {
-        appState.licenseWindow.webContents.send('license:state', lic);
-      }
-    });
-    appState.licenseWindow.on('closed', () => {
-      appState.licenseWindow = null;
-    });
-  }
-
-  return { createWindow, createActivationWindow, iconPath };
+  return { createWindow, iconPath };
 }
 
 module.exports = { createWindows };

@@ -16,7 +16,6 @@ const { execFile } = require('child_process');
 const appState = require('./src/main/appState');
 const logger = require('./src/main/logger');
 const { createVncPasswords } = require('./src/main/vncPasswords');
-const { normalizeImport } = require('./src/main/importers');
 const { recordCounterSample } = require('./src/main/counters');
 const { createAlertManager } = require('./src/main/alerts');
 const { createSnmpScheduler } = require('./src/main/snmpScheduler');
@@ -24,6 +23,9 @@ const { createWindows } = require('./src/main/windows');
 const { startUpdater, stopUpdater } = require('./src/main/updater');
 const { createAuth } = require('./src/main/operators');
 const { registerAll: registerAllIpc } = require('./src/main/ipc');
+const { createRegistry } = require('./src/main/ipc/registry');
+const { createWebService } = require('./src/main/webService');
+const { VncBridge } = require('./src/main/vncbridge');
 
 const { Store } = require('./src/main/store');
 const { Monitor } = require('./src/main/monitor');
@@ -31,7 +33,6 @@ const actions = require('./src/main/actions');
 const reports = require('./src/main/reports');
 const printers = require('./src/main/printers');
 const { WhatsAppBot } = require('./src/main/whatsappBot');
-const license = require('./src/main/license');
 
 const isDev = process.argv.includes('--dev');
 const isShoot = process.argv.includes('--shoot'); // modo de captura de telas (tooling)
@@ -51,7 +52,7 @@ const vncPasswords = createVncPasswords({
   safeStorage
 });
 
-const { createWindow, createActivationWindow, iconPath } = createWindows({
+const { createWindow, iconPath } = createWindows({
   BrowserWindow,
   appRoot: __dirname,
   isDev,
@@ -61,6 +62,7 @@ const { createWindow, createActivationWindow, iconPath } = createWindows({
     if (appState.monitor) appState.monitor.stop();
     if (appState.bridge) appState.bridge.stop();
     if (appState.waBot) appState.waBot.stop();
+    if (appState.webService) appState.webService.stop();
     snmpScheduler.stop();
     stopUpdater();
   }
@@ -79,12 +81,7 @@ const snmpScheduler = createSnmpScheduler({
   recordCounterSample,
   checkTonerAlert: alerts.checkTonerAlert,
   log,
-  onSweepDone: () => {
-    // renderer pode estar com a tela de impressoras aberta — manda o banco fresco
-    if (appState.mainWindow && !appState.mainWindow.isDestroyed()) {
-      appState.mainWindow.webContents.send('db:changed', dbForRenderer());
-    }
-  }
+  onSweepDone: () => notificarBancoAlterado() // a tela de impressoras pode estar aberta: manda o banco fresco
 });
 
 // Instância única: evita duas instâncias a gravar no MESMO ficheiro de dados ao
@@ -167,6 +164,15 @@ function ensureSharedAcl() {
   );
 }
 
+/** Avisa a janela do app que os dados mudaram (ex.: alguém salvou pelo navegador). */
+function notificarBancoAlterado() {
+  if (appState.mainWindow && !appState.mainWindow.isDestroyed()) {
+    appState.mainWindow.webContents.send('db:changed', dbForRenderer());
+  }
+  // os navegadores conectados só recebem o AVISO e buscam o banco de novo (com as senhas já filtradas)
+  if (appState.webService) appState.webService.broadcast('db:changed', {});
+}
+
 function dbForRenderer() {
   const all = appState.store.getAll();
   return { ...all, devices: vncPasswords.decDevices(all.devices) };
@@ -179,6 +185,7 @@ function startMonitor() {
     if (appState.mainWindow && !appState.mainWindow.isDestroyed()) {
       appState.mainWindow.webContents.send('monitor:update', state);
     }
+    if (appState.webService) appState.webService.broadcast('monitor:update', state);
     try {
       alerts.checkMonitorAlerts(appState.store, state);
     } catch (e) {
@@ -225,31 +232,38 @@ app.whenReady().then(async () => {
   }
   if (isShoot) await seedShootData(appState.store);
 
+  // Registro de handlers: o mesmo código atende o app (IPC) e o acesso pelo navegador.
+  const registry = createRegistry(ipcMain);
+  appState.webService = createWebService({
+    app,
+    appState,
+    handlers: registry.handlers,
+    dbForRenderer,
+    getBridge: () => {
+      if (!appState.bridge) appState.bridge = new VncBridge();
+      return appState.bridge;
+    },
+    reports,
+    rendererDir: path.join(__dirname, 'src', 'renderer'),
+    novncDir: path.join(__dirname, 'node_modules', '@novnc', 'novnc'),
+    log: (...a) => log.info(...a),
+    notifyDbChanged: notificarBancoAlterado
+  });
+
   registerAllIpc({
-    ipcMain,
+    ipcMain: registry.ipc,
+    getWebService: () => appState.webService,
     app,
     dialog,
     shell,
     dbForRenderer,
     vncPasswords,
-    normalizeImport,
     recordCounterSample,
     reports,
     printers,
     actions,
-    license,
     log
   });
-
-  // Gate de licença: sem licença válida, abre a tela de ativação e não inicia o app.
-  // (--shoot p/ capturas e --no-license p/ desenvolvimento ignoram o gate.)
-  if (!isShoot && !process.argv.includes('--no-license')) {
-    const lic = await license.evaluate(app.getPath('userData'));
-    if (lic.status !== 'ok') {
-      createActivationWindow(lic);
-      return;
-    }
-  }
 
   startApp();
   if (isShoot) {
@@ -260,7 +274,7 @@ app.whenReady().then(async () => {
   avisarSeBancoFoiRecuperado();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0 && !appState.licenseWindow) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
@@ -294,40 +308,16 @@ function avisarSeBancoFoiRecuperado() {
   });
 }
 
-/** Inicia a aplicação propriamente dita (já com licença válida). */
+/** Inicia a aplicação propriamente dita . */
 function startApp() {
   createWindow();
   startMonitor();
   if (!isShoot) {
+    appState.webService.apply(); // acesso pelo navegador (desligado por padrão)
     startWhatsappBot();
-    startLicenseWatch();
     startUpdater({ dialog, getMainWindow: () => appState.mainWindow, isDev });
     snmpScheduler.start(2 * 60000); // 1ª varredura SNMP ~2 min após abrir
   }
-}
-
-/* ------------------------------ licença ------------------------------- */
-
-// Revalida a licença periodicamente enquanto o app roda (pega revogação online "na hora").
-function startLicenseWatch() {
-  if (appState.licenseTimer) clearInterval(appState.licenseTimer);
-  appState.licenseTimer = setInterval(
-    async () => {
-      const lic = await license.evaluate(app.getPath('userData'));
-      if (lic.status !== 'ok') {
-        if (appState.mainWindow && !appState.mainWindow.isDestroyed()) {
-          dialog.showMessageBoxSync(appState.mainWindow, {
-            type: 'warning',
-            title: 'Licença',
-            message: lic.reason || 'A licença deixou de ser válida.',
-            detail: 'O aplicativo será fechado. Reabra para ativar uma nova licença.'
-          });
-        }
-        app.quit();
-      }
-    },
-    6 * 60 * 60 * 1000
-  ); // a cada 6 horas
 }
 
 /* ------------------------- captura de telas ------------------------- */

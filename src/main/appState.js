@@ -14,12 +14,11 @@
  */
 module.exports = {
   mainWindow: null,
-  licenseWindow: null,
   store: null,
   monitor: null,
   bridge: null,
   waBot: null,
-  licenseTimer: null,
+  webService: null,
   /** @type {ReturnType<typeof import('./operators').createAuth> | null} */
   auth: null
 };

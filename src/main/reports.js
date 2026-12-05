@@ -301,6 +301,66 @@ function _sheet(rows) {
 }
 
 /* ──────────────────────────────────────────────
+   Monitoramento — inventário + telemetria (Excel e CSV)
+   Usa o último estado coletado pelo monitor (ping + WMI).
+   ────────────────────────────────────────────── */
+
+const MON_HEADERS = [
+  'Nome', 'Setor', 'Host', 'Porta', 'Status', 'Usuário logado',
+  'Windows', 'Versão', 'Fabricante', 'Modelo', 'Nº de série',
+  'IP', 'MAC', 'CPU %', 'RAM %', 'Disco livre (GB)', 'Disco total (GB)',
+  'Ligada há', 'Ping (ms)', 'Última verificação'
+];
+
+function _uptime(boot) {
+  if (!boot) return '';
+  const b = String(boot);
+  const dt = new Date(`${b.slice(0, 4)}-${b.slice(4, 6)}-${b.slice(6, 8)}T${b.slice(8, 10)}:${b.slice(10, 12)}:${b.slice(12, 14)}`);
+  const secs = Math.floor((Date.now() - dt.getTime()) / 1000);
+  if (!Number.isFinite(secs) || secs < 0) return '';
+  const d = Math.floor(secs / 86400), h = Math.floor((secs % 86400) / 3600), m = Math.floor((secs % 3600) / 60);
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+/** setor: nome do setor, ou vazio/'TODOS' para todas. Máquinas sem setor = "Sem setor". */
+function monitorRows(db, state, setor) {
+  const filtro = setor && String(setor).toUpperCase() !== 'TODOS' ? String(setor) : null;
+  return (db.devices || [])
+    .filter((d) => d.tipo === 'maquina')
+    .filter((d) => !filtro || (d.setor || 'Sem setor') === filtro)
+    .sort((a, b) => (a.setor || '').localeCompare(b.setor || '', 'pt-BR') || (a.nome || '').localeCompare(b.nome || '', 'pt-BR'))
+    .map((d) => {
+      const e = (state || {})[d.id] || {};
+      const status = !d.host ? 'SEM HOST' : e.lastCheck ? (e.online ? 'ONLINE' : 'OFFLINE') : 'NÃO VERIFICADA';
+      const v = (x) => (x == null ? '' : x);
+      return [
+        d.nome, d.setor || 'Sem setor', d.host || '', d.vncPorta || '5900', status,
+        v(e.user) || d.usuario || '', v(e.osname), v(e.osver), v(e.vendor), v(e.model), v(e.serial),
+        v(e.ip) || d.host || '', v(e.mac), v(e.cpu), v(e.ram), v(e.diskFree), v(e.diskTotal),
+        _uptime(e.boot), v(e.latency), e.lastCheck ? e.lastCheck.replace('T', ' ').slice(0, 19) : ''
+      ];
+    });
+}
+
+function generateMonitorXlsx(db, state, setor) {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, _sheet([MON_HEADERS, ...monitorRows(db, state, setor)]), 'Monitoramento');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
+// CSV com ';' e BOM UTF-8: o Excel em pt-BR abre direto, com os acentos corretos.
+function generateMonitorCsv(db, state, setor) {
+  const cel = (x) => {
+    let s = String(x ?? '');
+    // célula que começa com = + - @ viraria fórmula no Excel: prefixa com apóstrofo
+    if (/^[=+\-@]/.test(s)) s = "'" + s;
+    return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const linhas = [MON_HEADERS, ...monitorRows(db, state, setor)].map((r) => r.map(cel).join(';'));
+  return '﻿' + linhas.join('\r\n') + '\r\n';
+}
+
+/* ──────────────────────────────────────────────
    QR Code — data URL PNG para a etiqueta
    ────────────────────────────────────────────── */
 
@@ -318,6 +378,9 @@ module.exports = {
   generateChamadosXlsx,
   generateImpressaoXlsx,
   generateHistoricoXlsx,
+  generateMonitorXlsx,
+  generateMonitorCsv,
+  monitorRows,
   monthlyPages,
   generateQr
 };

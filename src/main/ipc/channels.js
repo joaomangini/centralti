@@ -43,18 +43,14 @@ const INVOKE = {
   AUTH_ADD_OPERATOR: 'auth:addOperator',
   AUTH_REMOVE_OPERATOR: 'auth:removeOperator',
 
-  // licença
-  LICENSE_GET: 'license:get',
-  LICENSE_MACHINE_ID: 'license:machineId',
-  LICENSE_ACTIVATE: 'license:activate',
-  LICENSE_RESTART: 'license:restart',
-
   // monitoramento
   MONITOR_GET_SNAPSHOT: 'monitor:getSnapshot',
   MONITOR_REFRESH: 'monitor:refresh',
+  MONITOR_TOUCH: 'monitor:touch',
 
   // VNC
   VNC_OPEN: 'vnc:open',
+  VNC_PROBE: 'vnc:probe',
 
   // captura de tela
   CAPTURE_SAVE: 'capture:save',
@@ -63,11 +59,13 @@ const INVOKE = {
 
   // ações remotas
   ACTION_RUN: 'action:run',
+  ACTION_BATCH: 'action:batch',
   WOL_WAKE: 'wol:wake',
 
   // relatórios
   REPORT_INVENTARIO: 'report:inventario',
   REPORT_CHAMADOS: 'report:chamados',
+  REPORT_MONITORAMENTO: 'report:monitoramento',
   REPORT_IMPRESSAO: 'report:impressao',
   REPORT_IMPRESSAO_DATA: 'report:impressaoData',
   REPORT_HISTORICO: 'report:historico',
@@ -79,6 +77,12 @@ const INVOKE = {
   // impressoras
   PRINTER_READ: 'printer:read',
   OPEN_EDGE: 'open:edge',
+
+  // acesso pelo navegador (só no app desktop)
+  WEB_GET_CONFIG: 'web:getConfig',
+  WEB_SET_CONFIG: 'web:setConfig',
+  WEB_SAVE_USER: 'web:saveUser',
+  WEB_DELETE_USER: 'web:deleteUser',
 
   // WhatsApp
   WHATSAPP_STATUS: 'whatsapp:status',
@@ -92,7 +96,6 @@ const EVENT = {
   DB_CHANGED: 'db:changed',
   UI_NAVIGATE: 'ui:navigate',
   MONITOR_UPDATE: 'monitor:update',
-  LICENSE_STATE: 'license:state',
   WHATSAPP_EVENT: 'whatsapp:event'
 };
 
