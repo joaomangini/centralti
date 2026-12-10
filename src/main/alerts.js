@@ -89,7 +89,9 @@ function createAlertManager({ Notification, iconPath, log, getMainWindow }) {
   function checkTonerAlert(store, device, reading) {
     const pct = Number(store.getSettings().tonerAlertPct) || 0;
     if (!(pct > 0) || !reading || !reading.ok) return;
-    const known = (reading.toners || []).filter((t) => typeof t.pct === 'number' && t.pct >= 0);
+    const known = (reading.toners || [])
+      .filter((t) => !/drum|cilindro|tambor|waste|usado|used|fuser|fus[ãa]o|belt|correia|transfer|kit|reveladora|developer/i.test(t.desc || ''))
+      .filter((t) => typeof t.pct === 'number' && t.pct >= 0);
     if (!known.length) return;
     const min = Math.min(...known.map((t) => t.pct));
     if (min > pct) {

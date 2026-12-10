@@ -1051,6 +1051,14 @@ function removeItem(seg, item) {
 
 /* --------------------- impressoras: SNMP + Edge --------------------- */
 
+// Só o cartucho de toner conta como "nível de toner": cilindro (drum), toner
+// usado/coletor, fusor etc. também são suprimentos SNMP, mas não são o toner
+// (ex.: Brother informa o toner como "OK" e o cilindro em 53%).
+function soToner(list) {
+  const t = (list || []).filter((x) => !/drum|cilindro|tambor|waste|usado|used|fuser|fus[ãa]o|belt|correia|transfer|kit|reveladora|developer/i.test(x.desc || ''));
+  return t.length ? t : list || [];
+}
+
 function tonerSummary(snmp) {
   if (!snmp || !snmp.toners || !snmp.toners.length) {
     return snmp && snmp.error
@@ -1065,9 +1073,10 @@ function tonerSummary(snmp) {
       )
       .join(' · ')
   );
-  const known = snmp.toners.filter((t) => typeof t.pct === 'number' && t.pct >= 0);
+  const tl = soToner(snmp.toners);
+  const known = tl.filter((t) => typeof t.pct === 'number' && t.pct >= 0);
   if (!known.length) {
-    return snmp.toners.some((t) => t.pct === -3)
+    return tl.some((t) => t.pct === -3)
       ? `<span class="badge ok" title="${title}">OK</span>`
       : '—';
   }
@@ -1597,7 +1606,7 @@ function computePendencias() {
     State.db.devices
       .filter((d) => d.tipo === 'impressora' && d.snmp && d.snmp.ok)
       .forEach((d) => {
-        const known = (d.snmp.toners || []).filter((t) => typeof t.pct === 'number' && t.pct >= 0);
+        const known = soToner(d.snmp.toners).filter((t) => typeof t.pct === 'number' && t.pct >= 0);
         if (!known.length) return;
         const min = Math.min(...known.map((t) => t.pct));
         if (min > alertPct) return;
@@ -3703,7 +3712,7 @@ function collectProblems() {
         });
       }
     } else if (d.tipo === 'impressora' && tonerPct > 0 && d.snmp && d.snmp.ok) {
-      const known = (d.snmp.toners || []).filter((t) => typeof t.pct === 'number' && t.pct >= 0);
+      const known = soToner(d.snmp.toners).filter((t) => typeof t.pct === 'number' && t.pct >= 0);
       if (!known.length) return;
       const min = Math.min(...known.map((t) => t.pct));
       if (min <= tonerPct) {

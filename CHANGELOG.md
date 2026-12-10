@@ -3,6 +3,18 @@
 Todas as mudanças relevantes do CentralTI.
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
+## [0.9.1] — 2026-12-10
+
+### Corrigido
+
+- **Nível de toner**: considera só o cartucho de toner; cilindro (drum), toner usado,
+  fusor etc. não entram mais no menor nível nem no alerta de toner baixo.
+- **Brother**: o nível do toner agora é lido pela MIB própria (a padrão só informa
+  "sem nível").
+- **Leitura SNMP**: contador e número de série pedidos separadamente (um OID ausente
+  derrubava o contador), tabela de suprimentos lida por colunas, tempo de espera
+  maior, e a leitura automática pula impressoras com IP "USB".
+
 ## [0.9.0] — 2026-12-05
 
 ### Adicionado
