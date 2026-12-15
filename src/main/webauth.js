@@ -176,7 +176,9 @@ class Sessions {
 
 class RateLimiter {
   constructor({ maxFails = 5, windowMs = 10 * 60 * 1000, lockMs = 5 * 60 * 1000 } = {}) {
-    Object.assign(this, { maxFails, windowMs, lockMs });
+    this.maxFails = maxFails;
+    this.windowMs = windowMs;
+    this.lockMs = lockMs;
     this.map = new Map(); // chave -> { fails: [timestamps], until }
   }
   /** Milissegundos de bloqueio restantes (0 = liberado). */

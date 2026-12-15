@@ -207,7 +207,13 @@ function probeVnc(host, port, timeoutMs = 5000) {
       conectou = true;
     });
     sock.on('timeout', () => fim({ ok: false, stage: estagio(), error: 'timeout' }));
-    sock.on('error', (e) => fim({ ok: false, stage: estagio(), error: e.code || e.message }));
+    sock.on('error', (e) =>
+      fim({
+        ok: false,
+        stage: estagio(),
+        error: /** @type {NodeJS.ErrnoException} */ (e).code || e.message
+      })
+    );
     sock.on('close', () => fim({ ok: false, stage: estagio(), error: 'closed' }));
     sock.on('data', (d) => {
       buf = Buffer.concat([buf, d]);

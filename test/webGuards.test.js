@@ -178,7 +178,7 @@ test('app:info na web não vaza a pasta de dados', async () => {
 test('registry guarda os handlers e ainda registra no ipcMain', async () => {
   const reg = [];
   const fakeIpc = { handle: (c, f) => reg.push([c, f]), on() {} };
-  const { ipc, handlers } = createRegistry(fakeIpc);
+  const { ipc, handlers } = createRegistry(/** @type {any} */ (fakeIpc));
   ipc.handle('a:b', async () => 42);
   assert.equal(reg.length, 1);
   assert.equal(await handlers['a:b'].fn(), 42);

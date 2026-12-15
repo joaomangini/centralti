@@ -37,7 +37,9 @@ function tcpProbe(host, port, timeout = TCP_TIMEOUT_MS) {
     sock.setTimeout(timeout);
     sock.once('connect', () => fim(lat()));
     sock.once('timeout', () => fim(null));
-    sock.once('error', (e) => fim(e && e.code === 'ECONNREFUSED' ? lat() : null));
+    sock.once('error', (e) =>
+      fim(e && /** @type {NodeJS.ErrnoException} */ (e).code === 'ECONNREFUSED' ? lat() : null)
+    );
   });
 }
 

@@ -46,7 +46,16 @@ async function subir() {
   return { srv, port: st.port, chamadas, linhasLog, dir };
 }
 
-function req(port, method, p, { body, cookie, headers } = {}) {
+function req(
+  port,
+  method,
+  p,
+  {
+    body,
+    cookie,
+    headers
+  } = /** @type {{ body?: any, cookie?: string, headers?: Record<string, string> }} */ ({})
+) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : JSON.stringify(body);
     const r = http.request(

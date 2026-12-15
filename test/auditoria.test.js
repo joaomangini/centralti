@@ -40,8 +40,7 @@ function montarApp(operadores = []) {
     app: /** @type {any} */ ({ getVersion: () => '0.0.0', getPath: () => dir }),
     dialog: /** @type {any} */ ({}),
     dbForRenderer: () => appState.store.getAll(),
-    vncPasswords: /** @type {any} */ ({ encDevices: (x) => x, decDevices: (x) => x }),
-    normalizeImport: (x) => x
+    vncPasswords: /** @type {any} */ ({ encDevices: (x) => x, decDevices: (x) => x })
   });
   return ipcMain;
 }

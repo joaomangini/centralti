@@ -188,6 +188,7 @@ function buildWebHandlers(handlers, deps) {
     })
   };
 
+  /** @type {Record<string, { perm: string, fn: Function }>} */
   const out = {};
   for (const [canal, perm] of Object.entries(PERMS)) {
     const h = handlers[canal];
