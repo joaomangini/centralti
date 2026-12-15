@@ -29,7 +29,9 @@ function createSnmpScheduler({
     const store = getStore();
     const s = store.getSettings();
     const devices = store.getAll().devices || [];
-    const imps = devices.filter((d) => d.tipo === 'impressora' && d.ip && /^[\d.]+$|[a-z]\./i.test(d.ip));
+    const imps = devices.filter(
+      (d) => d.tipo === 'impressora' && d.ip && /^[\d.]+$|[a-z]\./i.test(d.ip)
+    );
     if (!imps.length) return;
     log.info('[snmp-auto] lendo', imps.length, 'impressora(s)');
     const BATCH = 5;

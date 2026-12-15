@@ -87,7 +87,12 @@ function register({ ipcMain, app, dialog, dbForRenderer, vncPasswords }) {
       const cur = appState.store.getAll();
       const incoming = { ...norm, devices: vncPasswords.encDevices(norm.devices) }; // cifra senhas VNC
       const m = mergeDb(cur, incoming);
-      await appState.store.importDb({ ...cur, devices: m.devices, toners: m.toners, history: m.history });
+      await appState.store.importDb({
+        ...cur,
+        devices: m.devices,
+        toners: m.toners,
+        history: m.history
+      });
       return { ok: true, merge: true, db: dbForRenderer(), added: m.added, skipped: m.skipped };
     }
     norm.devices = vncPasswords.encDevices(norm.devices); // cifra senhas VNC ao importar

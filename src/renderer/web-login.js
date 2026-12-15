@@ -19,7 +19,10 @@
         body: JSON.stringify({ user: u.value, password: p.value })
       });
       const j = await r.json().catch(() => ({}));
-      if (r.ok && j.ok) { location.href = '/'; return; }
+      if (r.ok && j.ok) {
+        location.href = '/';
+        return;
+      }
       err.textContent = j.error || 'Não foi possível entrar.';
       p.value = '';
       p.focus();

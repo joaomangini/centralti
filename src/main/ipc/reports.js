@@ -63,7 +63,9 @@ function register({ ipcMain, app, dialog, shell, reports }) {
     const { canceled, filePath } = await dialog.showSaveDialog(appState.mainWindow, {
       title: 'Salvar relatório de monitoramento',
       defaultPath: `monitoramento-${rotulo}-${new Date().toISOString().slice(0, 10)}.${csv ? 'csv' : 'xlsx'}`,
-      filters: csv ? [{ name: 'CSV', extensions: ['csv'] }] : [{ name: 'Excel', extensions: ['xlsx'] }]
+      filters: csv
+        ? [{ name: 'CSV', extensions: ['csv'] }]
+        : [{ name: 'Excel', extensions: ['xlsx'] }]
     });
     if (canceled || !filePath) return { ok: false };
     const db = appState.store.getAll();

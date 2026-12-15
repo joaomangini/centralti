@@ -92,7 +92,12 @@ test('settings: chaves web* escondidas; comunidade SNMP só para admin', async (
 
 test('settings:set pela web não consegue mexer no acesso web', async () => {
   const { h, calls } = setup();
-  await h['settings:set'].fn(admin, { tema: 'y', webEnabled: false, webPort: 1, webAllow: '0.0.0.0/0' });
+  await h['settings:set'].fn(admin, {
+    tema: 'y',
+    webEnabled: false,
+    webPort: 1,
+    webAllow: '0.0.0.0/0'
+  });
   assert.deepEqual(calls[0][1], { tema: 'y' });
 });
 
@@ -100,7 +105,10 @@ test('histórico: operador só acrescenta; não apaga nem reescreve', async () =
   const { h, gravados, avisos } = setup();
   // tenta apagar tudo
   await h['db:setCollection'].fn(operador, 'history', []);
-  assert.deepEqual(gravados.history.map((x) => x.id), ['h1', 'h2']);
+  assert.deepEqual(
+    gravados.history.map((x) => x.id),
+    ['h1', 'h2']
+  );
   // tenta reescrever autoria de um existente e criar um novo com autor falso
   await h['db:setCollection'].fn(operador, 'history', [
     { id: 'h1', tipo: 'acao', autor: 'FORJADO' },
@@ -144,7 +152,10 @@ test('vnc:open: destino vem do cadastro, não do navegador', async () => {
   const r = await h['vnc:open'].fn(operador, '8.8.8.8', 22, 'm1');
   assert.equal(r.token, 'tok:pc-01:5901'); // host/porta do cadastro, ignora o que veio
   assert.equal(r.password, 'segredo');
-  await assert.rejects(() => h['vnc:open'].fn(operador, '8.8.8.8', 22, 'nao-existe'), /não encontrada/);
+  await assert.rejects(
+    () => h['vnc:open'].fn(operador, '8.8.8.8', 22, 'nao-existe'),
+    /não encontrada/
+  );
 });
 
 test('ações só valem para equipamento cadastrado', async () => {

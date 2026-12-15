@@ -1055,7 +1055,12 @@ function removeItem(seg, item) {
 // usado/coletor, fusor etc. também são suprimentos SNMP, mas não são o toner
 // (ex.: Brother informa o toner como "OK" e o cilindro em 53%).
 function soToner(list) {
-  const t = (list || []).filter((x) => !/drum|cilindro|tambor|waste|usado|used|fuser|fus[ãa]o|belt|correia|transfer|kit|reveladora|developer/i.test(x.desc || ''));
+  const t = (list || []).filter(
+    (x) =>
+      !/drum|cilindro|tambor|waste|usado|used|fuser|fus[ãa]o|belt|correia|transfer|kit|reveladora|developer/i.test(
+        x.desc || ''
+      )
+  );
   return t.length ? t : list || [];
 }
 
@@ -1076,9 +1081,7 @@ function tonerSummary(snmp) {
   const tl = soToner(snmp.toners);
   const known = tl.filter((t) => typeof t.pct === 'number' && t.pct >= 0);
   if (!known.length) {
-    return tl.some((t) => t.pct === -3)
-      ? `<span class="badge ok" title="${title}">OK</span>`
-      : '—';
+    return tl.some((t) => t.pct === -3) ? `<span class="badge ok" title="${title}">OK</span>` : '—';
   }
   const min = Math.min(...known.map((t) => t.pct));
   const cls = min < 10 ? 'danger' : min < 25 ? 'warn' : 'ok';

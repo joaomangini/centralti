@@ -37,8 +37,14 @@ test('mesclar: acrescenta só o que falta, sem apagar nem duplicar', () => {
   };
   const m = importers.mergeDb(cur, inc);
   assert.equal(m.devices.length, 2);
-  assert.ok(m.devices.find((d) => d.id === 'a'), 'o existente continua');
-  assert.ok(m.devices.find((d) => d.host === '10.0.0.2'), 'o novo entra');
+  assert.ok(
+    m.devices.find((d) => d.id === 'a'),
+    'o existente continua'
+  );
+  assert.ok(
+    m.devices.find((d) => d.host === '10.0.0.2'),
+    'o novo entra'
+  );
   assert.equal(m.history.length, 1, 'histórico não duplica');
   assert.equal(m.added.devices !== undefined || m.added !== undefined, true);
 });
@@ -55,7 +61,10 @@ test('importação: formato do WayMon ({machines:[...]}) é convertido', () => {
 /* -------------------------------- ações -------------------------------- */
 
 test('ações: ação desconhecida e host inválido não executam nada', async () => {
-  assert.deepEqual(await actions.runOne('format-c', 'pc-01'), { ok: false, err: 'ação desconhecida' });
+  assert.deepEqual(await actions.runOne('format-c', 'pc-01'), {
+    ok: false,
+    err: 'ação desconhecida'
+  });
   const r = await actions.runOne('lock', 'host; calc');
   assert.equal(r.ok, false);
   assert.match(r.err, /host inválido/);
@@ -102,7 +111,9 @@ test('relatório de monitoramento: filtra por setor e neutraliza fórmula no CSV
 
 test('monitor: markOnline marca a máquina online na hora e avisa a tela', async () => {
   const avisos = [];
-  const m = new Monitor({ getAll: () => ({ devices: [] }), getSettings: () => ({}) }, (s) => avisos.push(s));
+  const m = new Monitor({ getAll: () => ({ devices: [] }), getSettings: () => ({}) }, (s) =>
+    avisos.push(s)
+  );
   m.state.m1 = { id: 'm1', online: false, lastCheck: null };
   m.markOnline('m1');
   assert.equal(m.state.m1.online, true);
@@ -115,9 +126,21 @@ test('monitor: markOnline marca a máquina online na hora e avisa a tela', async
 
 test('monitor: o cache em disco guarda só a identidade, nunca CPU/RAM', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-mon-'));
-  const store = { file: path.join(dir, 'centralti-data.json'), getAll: () => ({ devices: [] }), getSettings: () => ({}) };
+  const store = {
+    file: path.join(dir, 'centralti-data.json'),
+    getAll: () => ({ devices: [] }),
+    getSettings: () => ({})
+  };
   const m1 = new Monitor(store, null);
-  m1.state.m1 = { id: 'm1', host: 'pc1', user: 'ana', model: 'Dell', cpu: 99, ram: 88, online: true };
+  m1.state.m1 = {
+    id: 'm1',
+    host: 'pc1',
+    user: 'ana',
+    model: 'Dell',
+    cpu: 99,
+    ram: 88,
+    online: true
+  };
   m1._saveCache();
   const m2 = new Monitor(store, null);
   assert.equal(m2.state.m1.user, 'ana');

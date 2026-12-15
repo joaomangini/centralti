@@ -92,7 +92,10 @@ async function activeSession(host) {
 
 /* ------------------------------ ações ------------------------------ */
 
-async function restart(host, { message = 'Reinicialização remota pelo CentralTI', delay = 10 } = {}) {
+async function restart(
+  host,
+  { message = 'Reinicialização remota pelo CentralTI', delay = 10 } = {}
+) {
   if (!validHost(host)) throw new Error('host inválido');
   const r = await run('shutdown', [
     '/r',

@@ -14,15 +14,19 @@ function mainUid() {
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 function looksLikeMachine(v) {
-  return v && typeof v === 'object' && !Array.isArray(v) &&
+  return (
+    v &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
     typeof v.host === 'string' &&
-    (typeof v.name === 'string' || typeof v.nome === 'string');
+    (typeof v.name === 'string' || typeof v.nome === 'string')
+  );
 }
 
 // converte um registro (WayMon: name/sector/port/password/user) em device do CentralTI
 function toDevice(m) {
   if (m.tipo) return m; // já está no formato CentralTI
-  const porta = (m.port && Number(m.port) !== 5900) ? String(m.port) : (m.vncPorta || '');
+  const porta = m.port && Number(m.port) !== 5900 ? String(m.port) : m.vncPorta || '';
   return {
     id: m.id || mainUid(),
     tipo: 'maquina',
@@ -46,15 +50,20 @@ function normalizeImport(raw) {
   // formato 2/3: objeto (backup CentralTI e/ou máquinas em chaves numéricas)
   if (raw && typeof raw === 'object') {
     // WayMon Vision exporta { machines: [...] }
-    const extra = Array.isArray(raw.machines) ? raw.machines.filter(looksLikeMachine).map(toDevice) : [];
+    const extra = Array.isArray(raw.machines)
+      ? raw.machines.filter(looksLikeMachine).map(toDevice)
+      : [];
     // só objetos entram; cada device precisa de id e tipo válidos
-    const devices = (Array.isArray(raw.devices) ? raw.devices : []).filter(isObj)
-      .map((d) => (d.tipo || !looksLikeMachine(d) ? d : toDevice(d)))   // registro estilo WayMon dentro de "devices"
+    const devices = (Array.isArray(raw.devices) ? raw.devices : [])
+      .filter(isObj)
+      .map((d) => (d.tipo || !looksLikeMachine(d) ? d : toDevice(d))) // registro estilo WayMon dentro de "devices"
       .filter((d) => d.tipo === 'maquina' || d.tipo === 'impressora')
       .map((d) => (d.id ? d : { ...d, id: mainUid() }));
     const out = {
       devices: devices.concat(extra),
-      toners:  (Array.isArray(raw.toners)  ? raw.toners  : []).filter(isObj).map((t) => (t.id ? t : { ...t, id: mainUid() })),
+      toners: (Array.isArray(raw.toners) ? raw.toners : [])
+        .filter(isObj)
+        .map((t) => (t.id ? t : { ...t, id: mainUid() })),
       history: (Array.isArray(raw.history) ? raw.history : []).filter(isObj),
       settings: isObj(raw.settings) ? raw.settings : undefined,
       meta: isObj(raw.meta) ? raw.meta : undefined
@@ -74,19 +83,28 @@ function normalizeImport(raw) {
 // ("") e quebra de linha dentro de célula. delim: ';' ou ','.
 function parseCsvRows(text, delim) {
   const rows = [];
-  let row = [], cell = '', q = false;
+  let row = [],
+    cell = '',
+    q = false;
   const bruto = String(text);
   const s = bruto.charCodeAt(0) === 0xfeff ? bruto.slice(1) : bruto; // tira o BOM do Excel
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) {
-      if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
-      else cell += c;
+      if (c === '"') {
+        if (s[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else q = false;
+      } else cell += c;
     } else if (c === '"') q = true;
-    else if (c === delim) { row.push(cell); cell = ''; }
-    else if (c === '\n' || c === '\r') {
+    else if (c === delim) {
+      row.push(cell);
+      cell = '';
+    } else if (c === '\n' || c === '\r') {
       if (c === '\r' && s[i + 1] === '\n') i++;
-      row.push(cell); cell = '';
+      row.push(cell);
+      cell = '';
       if (row.some((x) => x.trim() !== '')) rows.push(row);
       row = [];
     } else cell += c;
@@ -99,13 +117,25 @@ function parseCsvRows(text, delim) {
 const semAcento = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
 const CSV_ALIAS = {
-  nome: 'name', name: 'name', maquina: 'name',
-  host: 'host', ip: 'host', endereco: 'host',
-  porta: 'port', port: 'port', vncporta: 'port',
-  setor: 'sector', sector: 'sector',
-  usuario: 'user', user: 'user',
-  senha: 'password', password: 'password', vncsenha: 'password',
-  patrimonio: 'patrimonio', obs: 'obs', observacoes: 'obs'
+  nome: 'name',
+  name: 'name',
+  maquina: 'name',
+  host: 'host',
+  ip: 'host',
+  endereco: 'host',
+  porta: 'port',
+  port: 'port',
+  vncporta: 'port',
+  setor: 'sector',
+  sector: 'sector',
+  usuario: 'user',
+  user: 'user',
+  senha: 'password',
+  password: 'password',
+  vncsenha: 'password',
+  patrimonio: 'patrimonio',
+  obs: 'obs',
+  observacoes: 'obs'
 };
 
 /** CSV de máquinas → devices. Exige coluna host/ip; ignora linhas sem host. */
@@ -119,7 +149,9 @@ function parseCsvMachines(text) {
   const devices = [];
   rows.slice(1).forEach((r) => {
     const o = {};
-    cols.forEach((k, i) => { if (k && r[i] != null) o[k] = String(r[i]).trim(); });
+    cols.forEach((k, i) => {
+      if (k && r[i] != null) o[k] = String(r[i]).trim();
+    });
     if (!o.host) return;
     if (!o.name) o.name = o.host;
     devices.push(toDevice(o));
@@ -138,9 +170,12 @@ function parseImportFile(text, filename) {
 
 function deviceKey(d) {
   const t = d.tipo;
-  if (t === 'maquina' && d.host) return `maquina|${String(d.host).trim().toLowerCase()}|${String(d.vncPorta || '5900').trim()}`;
+  if (t === 'maquina' && d.host)
+    return `maquina|${String(d.host).trim().toLowerCase()}|${String(d.vncPorta || '5900').trim()}`;
   if (t === 'impressora' && d.ip) return `impressora|${String(d.ip).trim().toLowerCase()}`;
-  return `${t}|nome|${String(d.nome || '').trim().toLowerCase()}`;
+  return `${t}|nome|${String(d.nome || '')
+    .trim()
+    .toLowerCase()}`;
 }
 
 /**
@@ -161,27 +196,47 @@ function mergeDb(cur, inc) {
   const dIds = new Set(devices.map((d) => d.id));
   (inc.devices || []).forEach((d) => {
     const k = deviceKey(d);
-    if (keys.has(k)) { skipped++; return; }
+    if (keys.has(k)) {
+      skipped++;
+      return;
+    }
     keys.add(k);
     // mesmo id de outra máquina já cadastrada: gera um novo (id repetido confundiria a edição)
     if (!d.id || dIds.has(d.id)) d = { ...d, id: mainUid() };
     dIds.add(d.id);
-    devices.push(d); added.devices++;
+    devices.push(d);
+    added.devices++;
   });
   (inc.toners || []).forEach((t) => {
-    if (tIds.has(t.id)) { skipped++; return; }
-    tIds.add(t.id); toners.push(t); added.toners++;
+    if (tIds.has(t.id)) {
+      skipped++;
+      return;
+    }
+    tIds.add(t.id);
+    toners.push(t);
+    added.toners++;
   });
   (inc.history || []).forEach((h) => {
-    if (h.id && hIds.has(h.id)) { skipped++; return; }
+    if (h.id && hIds.has(h.id)) {
+      skipped++;
+      return;
+    }
     if (h.id) hIds.add(h.id);
-    history.push(h); added.history++;
+    history.push(h);
+    added.history++;
   });
   history.sort((a, b) => String(b.ts || '').localeCompare(String(a.ts || '')));
   return { devices, toners, history, added, skipped };
 }
 
 module.exports = {
-  mainUid, looksLikeMachine, toDevice, normalizeImport,
-  parseCsvRows, parseCsvMachines, parseImportFile, mergeDb, deviceKey
+  mainUid,
+  looksLikeMachine,
+  toDevice,
+  normalizeImport,
+  parseCsvRows,
+  parseCsvMachines,
+  parseImportFile,
+  mergeDb,
+  deviceKey
 };

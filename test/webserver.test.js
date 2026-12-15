@@ -56,7 +56,9 @@ function req(port, method, p, { body, cookie, headers } = {}) {
         method,
         path: p,
         headers: {
-          ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}),
+          ...(data
+            ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }
+            : {}),
           ...(cookie ? { Cookie: cookie } : {}),
           ...(headers || {})
         }
@@ -110,7 +112,10 @@ test('sem sessão nada funciona; sem X-CT o POST é recusado (CSRF)', async () =
     });
     assert.equal(semSessao.status, 401);
     const { cookie } = await login(s.port, 'admin1', 'senha-forte-123');
-    const semHeader = await req(s.port, 'POST', '/rpc', { body: { channel: 'db:getAll', args: [] }, cookie });
+    const semHeader = await req(s.port, 'POST', '/rpc', {
+      body: { channel: 'db:getAll', args: [] },
+      cookie
+    });
     assert.equal(semHeader.status, 403);
     const origemFalsa = await req(s.port, 'POST', '/rpc', {
       body: { channel: 'db:getAll', args: [] },
@@ -147,7 +152,8 @@ test('canal sem perfil (perm null) e canal inexistente não existem na web', asy
   const s = await subir();
   try {
     const { cookie } = await login(s.port, 'admin1', 'senha-forte-123');
-    const rpc = (channel) => req(s.port, 'POST', '/rpc', { body: { channel, args: [] }, cookie, headers: CT });
+    const rpc = (channel) =>
+      req(s.port, 'POST', '/rpc', { body: { channel, args: [] }, cookie, headers: CT });
     assert.equal((await rpc('whatsapp:send')).status, 404);
     assert.equal((await rpc('nao:existe')).status, 404);
     assert.equal((await rpc('__proto__')).status, 404);
@@ -239,13 +245,18 @@ test('entrega a interface real: login público, página principal só com sessã
     const { cookie } = await login(port, 'op1', 'senha-forte-789');
     const idx = await req(port, 'GET', '/', { cookie });
     assert.equal(idx.status, 200);
-    assert.match(idx.text, /<script src="web-api\.js"><\/script>\s*<script src="app\.js"><\/script>/);
+    assert.match(
+      idx.text,
+      /<script src="web-api\.js"><\/script>\s*<script src="app\.js"><\/script>/
+    );
     assert.match(idx.headers['content-security-policy'], /frame-ancestors 'none'/);
     for (const p of ['/app.js', '/web-api.js', '/novnc-loader.js']) {
       assert.equal((await req(port, 'GET', p, { cookie })).status, 200, p);
     }
     // nada fora da pasta do noVNC (path traversal)
-    const trav = await req(port, 'GET', '/node_modules/@novnc/novnc/..%2f..%2f..%2fpackage.json', { cookie });
+    const trav = await req(port, 'GET', '/node_modules/@novnc/novnc/..%2f..%2f..%2fpackage.json', {
+      cookie
+    });
     assert.equal(trav.status, 404);
   } finally {
     srv.stop();

@@ -52,24 +52,31 @@ function buildWebHandlers(handlers, deps) {
   const { store, dbForRenderer, getBridge, notifyChanged } = deps;
   const devices = () => dbForRenderer().devices || [];
   const maquinaPorHost = (host) =>
-    devices().find((d) => d.tipo === 'maquina' && d.host && d.host.trim() === String(host || '').trim());
+    devices().find(
+      (d) => d.tipo === 'maquina' && d.host && d.host.trim() === String(host || '').trim()
+    );
   const maquinaPorId = (id) => devices().find((d) => d.id === id && d.tipo === 'maquina' && d.host);
 
   /** Wrappers: (orig) => (e, ...args). `e` = { web, user, role, ip }. */
   const wrap = {
     // Na web as senhas VNC NUNCA vão na lista: só um aviso de que existe senha.
-    'db:getAll': (orig) => async (e, ...a) => {
-      const db = await orig(e, ...a);
-      return {
-        ...db,
-        settings: limpaSettings(db.settings, e),
-        devices: (db.devices || []).map((d) =>
-          d && d.tipo === 'maquina' ? { ...d, vncSenha: '', vncSenhaSet: !!d.vncSenha } : d
-        )
-      };
-    },
+    'db:getAll':
+      (orig) =>
+      async (e, ...a) => {
+        const db = await orig(e, ...a);
+        return {
+          ...db,
+          settings: limpaSettings(db.settings, e),
+          devices: (db.devices || []).map((d) =>
+            d && d.tipo === 'maquina' ? { ...d, vncSenha: '', vncSenhaSet: !!d.vncSenha } : d
+          )
+        };
+      },
 
-    'settings:get': (orig) => async (e, ...a) => limpaSettings(await orig(e, ...a), e),
+    'settings:get':
+      (orig) =>
+      async (e, ...a) =>
+        limpaSettings(await orig(e, ...a), e),
 
     'settings:set': (orig) => async (e, patch) => {
       // o acesso web não se reconfigura (nem se tranca) pelo navegador
@@ -142,16 +149,32 @@ function buildWebHandlers(handlers, deps) {
     },
 
     'printer:read': (orig) => async (e, ip, deviceId) => {
-      const falha = (error) => ({ ok: false, counter: null, serial: null, toners: [], error, at: new Date().toISOString() });
+      const falha = (error) => ({
+        ok: false,
+        counter: null,
+        serial: null,
+        toners: [],
+        error,
+        at: new Date().toISOString()
+      });
       if (!validHost(ip)) return falha('IP/host inválido');
-      const ok = devices().some((d) => d.tipo === 'impressora' && d.ip && d.ip.trim() === String(ip).trim());
+      const ok = devices().some(
+        (d) => d.tipo === 'impressora' && d.ip && d.ip.trim() === String(ip).trim()
+      );
       if (!ok) return falha('impressora não cadastrada');
       return orig(e, ip, deviceId);
     },
 
     'wol:wake': (orig) => async (e, mac) => {
-      const m = String(mac || '').toLowerCase().replace(/[^0-9a-f]/g, '');
-      const ok = devices().some((d) => String(d.mac || '').toLowerCase().replace(/[^0-9a-f]/g, '') === m && m.length === 12);
+      const m = String(mac || '')
+        .toLowerCase()
+        .replace(/[^0-9a-f]/g, '');
+      const ok = devices().some(
+        (d) =>
+          String(d.mac || '')
+            .toLowerCase()
+            .replace(/[^0-9a-f]/g, '') === m && m.length === 12
+      );
       if (!ok) return { ok: false, error: 'MAC não cadastrado' };
       return orig(e, mac);
     },
