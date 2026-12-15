@@ -1183,7 +1183,7 @@ function sanitizeWhats(num) {
 // Confirma e ENVIA a mensagem automaticamente pelo bot do WhatsApp.
 // meta = { kind: 'toner'|'reparo', device } — registra o chamado no histórico.
 async function confirmAndSend(text, titulo, meta = {}) {
-  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
+  const fornecedor = State.settings.fornecedorNome || 'Fornecedor';
   const num = sanitizeWhats(State.settings.fornecedorWhats);
   if (!num) {
     alert('Configure o WhatsApp da ' + fornecedor + ' em Configurações.');
@@ -1349,7 +1349,7 @@ function printerInfoLines(d) {
 // Pedido de troca de toner — usado no menu da impressora E nas pendências
 // do dashboard (alerta de toner baixo).
 function sendTonerRequest(device) {
-  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
+  const fornecedor = State.settings.fornecedorNome || 'Fornecedor';
   confirmAndSend(
     `Olá, ${fornecedor}! Solicito *troca de toner*:\n\n` +
       printerInfoLines(device) +
@@ -1396,7 +1396,7 @@ function printerWhatsMenu(x, y, device) {
 }
 
 function promptRepair(device) {
-  const fornecedor = State.settings.fornecedorNome || 'FG Copiadora';
+  const fornecedor = State.settings.fornecedorNome || 'Fornecedor';
   openModal({
     title: 'Solicitar reparo — ' + device.nome,
     fields: [
@@ -4558,7 +4558,7 @@ function renderConfig(root) {
     )
   );
   const frow = el('div', { class: 'row' });
-  frow.appendChild(mkField('Nome do fornecedor', 'fornecedorNome', 'Ex.: FG Copiadora'));
+  frow.appendChild(mkField('Nome do fornecedor', 'fornecedorNome', 'Ex.: Fornecedor'));
   frow.appendChild(mkField('WhatsApp (com DDD)', 'fornecedorWhats', 'Ex.: 67 99999-9999'));
   fp.appendChild(frow);
   root.appendChild(fp);

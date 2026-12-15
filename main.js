@@ -430,7 +430,7 @@ async function seedShootData(s) {
       criadoEm: iso(0)
     }
   ];
-  s.db.settings.fornecedorNome = 'FG Copiadora';
+  s.db.settings.fornecedorNome = 'Fornecedor';
   s.db.settings.fornecedorWhats = '67 99999-9999';
   s.db.history = [
     { id: 'h1', ts: iso(4), tipo: 'Cadastro', alvo: 'Toner HP CF259A' },
