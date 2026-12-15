@@ -1,5 +1,7 @@
 # CentralTI
 
+[![CI](https://github.com/joaomangini/centralti/actions/workflows/ci.yml/badge.svg)](https://github.com/joaomangini/centralti/actions/workflows/ci.yml)
+
 **Plataforma unificada de inventário e monitoramento de TI hospitalar.**
 
 O CentralTI junta, num app só, as duas metades da gestão de TI do hospital:
