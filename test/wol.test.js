@@ -51,20 +51,41 @@ test('wake devolve erro (sem lançar) para MAC inválido', async () => {
 });
 
 test('wake entrega mesmo o pacote na rede (recebido por um socket UDP local)', async () => {
-  // Escuta numa das portas de WoL, em loopback, e confirma os bytes recebidos.
-  const receptor = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  // Porta efêmera em loopback (bind(0)): não depende de a 9/UDP estar livre no runner.
+  const receptor = dgram.createSocket('udp4');
   /** @type {Promise<Buffer>} */
-  const recebido = new Promise((resolve) => receptor.once('message', resolve));
-  await new Promise((r) => receptor.bind(9, '127.0.0.1', () => r(undefined)));
+  const recebido = new Promise((resolve, reject) => {
+    receptor.once('message', resolve);
+    receptor.once('error', reject);
+  });
+  /** @type {NodeJS.Timeout | undefined} */
+  let limite;
+  try {
+    await new Promise((resolve, reject) => {
+      receptor.once('error', reject);
+      receptor.bind(0, '127.0.0.1', () => resolve(undefined));
+    });
+    const porta = receptor.address().port;
 
-  const res = await wol.wake('AA:BB:CC:DD:EE:FF', { broadcast: '127.0.0.1' });
-  assert.equal(res.ok, true);
-  assert.equal(res.mac, 'AA:BB:CC:DD:EE:FF');
+    const res = await wol.wake('AA:BB:CC:DD:EE:FF', { broadcast: '127.0.0.1', ports: [porta] });
+    assert.equal(res.ok, true);
+    assert.equal(res.mac, 'AA:BB:CC:DD:EE:FF');
 
-  const buf = await Promise.race([recebido, new Promise((r) => setTimeout(() => r(null), 3000))]);
-  assert.ok(buf, 'o pacote deveria ter chegado');
-  assert.equal(buf.length, 102);
-  assert.deepEqual([...buf.subarray(0, 6)], [0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
-
-  await new Promise((r) => receptor.close(() => r(undefined)));
+    // Limite folgado só para não travar a suíte se o pacote nunca vier.
+    const expirou = new Promise((_, reject) => {
+      limite = setTimeout(() => reject(new Error('o pacote deveria ter chegado')), 15000);
+    });
+    const buf = await Promise.race([recebido, expirou]);
+    assert.equal(buf.length, 102);
+    assert.deepEqual([...buf.subarray(0, 6)], [0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+  } finally {
+    clearTimeout(limite);
+    await new Promise((r) => {
+      try {
+        receptor.close(() => r(undefined));
+      } catch (_) {
+        r(undefined);
+      }
+    });
+  }
 });

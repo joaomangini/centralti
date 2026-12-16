@@ -111,17 +111,33 @@ test('relatório de monitoramento: filtra por setor e neutraliza fórmula no CSV
 
 test('monitor: markOnline marca a máquina online na hora e avisa a tela', async () => {
   const avisos = [];
-  const m = new Monitor({ getAll: () => ({ devices: [] }), getSettings: () => ({}) }, (s) =>
-    avisos.push(s)
-  );
-  m.state.m1 = { id: 'm1', online: false, lastCheck: null };
-  m.markOnline('m1');
-  assert.equal(m.state.m1.online, true);
-  assert.ok(m.state.m1.lastSeen);
-  m.markOnline('inexistente'); // não pode estourar
-  await new Promise((r) => setTimeout(r, 400)); // o aviso é limitado a ~4x/s
-  assert.ok(avisos.length >= 1);
-  m.stop();
+  /** @type {() => void} */
+  let avisou = () => {};
+  const primeiroAviso = new Promise((r) => {
+    avisou = () => r(undefined);
+  });
+  const m = new Monitor({ getAll: () => ({ devices: [] }), getSettings: () => ({}) }, (s) => {
+    avisos.push(s);
+    avisou();
+  });
+  /** @type {NodeJS.Timeout | undefined} */
+  let limite;
+  try {
+    m.state.m1 = { id: 'm1', online: false, lastCheck: null };
+    m.markOnline('m1');
+    assert.equal(m.state.m1.online, true);
+    assert.ok(m.state.m1.lastSeen);
+    m.markOnline('inexistente'); // não pode estourar
+    // O aviso é limitado a ~4x/s: espera o próprio onUpdate, sem dormir tempo fixo.
+    const expirou = new Promise((_, reject) => {
+      limite = setTimeout(() => reject(new Error('onUpdate não foi chamado')), 15000);
+    });
+    await Promise.race([primeiroAviso, expirou]);
+    assert.ok(avisos.length >= 1);
+  } finally {
+    clearTimeout(limite);
+    m.stop();
+  }
 });
 
 test('monitor: o cache em disco guarda só a identidade, nunca CPU/RAM', () => {

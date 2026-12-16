@@ -54,7 +54,8 @@ function magicPacket(mac) {
 /**
  * Envia o magic packet.
  * @param {string} mac
- * @param {{ broadcast?: string }} [opts] endereço de broadcast (padrão 255.255.255.255)
+ * @param {{ broadcast?: string, ports?: number[] }} [opts] endereço de broadcast
+ *   (padrão 255.255.255.255) e portas de destino (padrão PORTAS: 9 e 7)
  * @returns {Promise<{ok: boolean, mac?: string, error?: string}>}
  */
 function wake(mac, opts = {}) {
@@ -66,6 +67,7 @@ function wake(mac, opts = {}) {
       return resolve({ ok: false, error: e.message });
     }
     const destino = opts.broadcast || '255.255.255.255';
+    const portas = Array.isArray(opts.ports) && opts.ports.length ? opts.ports : PORTAS;
     const socket = dgram.createSocket('udp4');
     let terminou = false;
 
@@ -94,9 +96,9 @@ function wake(mac, opts = {}) {
         clearTimeout(guarda);
         return fim({ ok: false, error: e.message });
       }
-      let pendentes = PORTAS.length;
+      let pendentes = portas.length;
       let ultimoErro = null;
-      PORTAS.forEach((porta) => {
+      portas.forEach((porta) => {
         socket.send(pacote, 0, pacote.length, porta, destino, (err) => {
           if (err) ultimoErro = err;
           if (--pendentes === 0) {

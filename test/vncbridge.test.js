@@ -7,6 +7,9 @@ const WebSocket = require('ws');
 
 const { VncBridge } = require('../src/main/vncbridge');
 
+// Limite só para não travar a suíte; folgado para runner lento (CI Windows).
+const LIMITE_MS = 15000;
+
 test('createSession: rejeita host que não é hostname/IP válido', async () => {
   const b = new VncBridge();
   try {
@@ -59,9 +62,13 @@ test('conexão sem token válido é recusada', async () => {
     const port = await b.start();
     const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=inventado`);
     const fechou = await new Promise((r) => {
-      ws.on('close', () => r(true));
-      ws.on('error', () => r(true));
-      setTimeout(() => r(false), 3000);
+      const limite = setTimeout(() => r(false), LIMITE_MS);
+      const fim = () => {
+        clearTimeout(limite);
+        r(true);
+      };
+      ws.on('close', fim);
+      ws.on('error', fim);
     });
     assert.equal(fechou, true);
   } finally {
@@ -87,13 +94,21 @@ test('stop(): derruba o túnel TCP em curso (não deixa socket aberto na máquin
   const socketRemoto = await conexaoNoAlvo;
   assert.equal(socketRemoto.destroyed, false, 'túnel deveria estar aberto antes do stop()');
 
-  const morreu = new Promise((r) => socketRemoto.on('close', () => r(true)));
+  /** @type {NodeJS.Timeout | undefined} */
+  let limite;
+  const morreu = new Promise((r) =>
+    socketRemoto.on('close', () => {
+      clearTimeout(limite);
+      r(true);
+    })
+  );
+  const expirou = new Promise((r) => {
+    limite = setTimeout(() => r(false), LIMITE_MS);
+  });
   b.stop();
 
-  const fechouNoAlvo = await Promise.race([
-    morreu,
-    new Promise((r) => setTimeout(() => r(false), 3000))
-  ]);
+  const fechouNoAlvo = await Promise.race([morreu, expirou]);
+  clearTimeout(limite);
   assert.equal(fechouNoAlvo, true, 'stop() deveria fechar a conexão TCP contra a máquina remota');
 
   await new Promise((r) => fakeVnc.close(r));
