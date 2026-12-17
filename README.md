@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/joaomangini/centralti/actions/workflows/ci.yml/badge.svg)](https://github.com/joaomangini/centralti/actions/workflows/ci.yml)
 
-**Plataforma unificada de inventário e monitoramento de TI hospitalar.**
+**Plataforma unificada de inventário e monitoramento de TI hospitalar.** Em uso no Hospital Regional monitorando 124 computadores e 50 impressoras via SNMP, com 155 chamados registrados e mais de 3,2 milhões de páginas impressas acompanhadas.
 
 O CentralTI junta, num app só, as duas metades da gestão de TI do hospital:
 o **inventário** de máquinas, impressoras e toners, e o **monitoramento ao vivo**
