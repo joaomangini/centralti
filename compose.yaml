@@ -1,0 +1,38 @@
+# CentralTI — demo com dados fictícios. Veja docker/README.md.
+#
+#   cp .env.example .env     # e preencha CENTRALTI_DEMO_PASSWORD
+#   docker compose up -d --build
+#   docker compose down      # (down -v apaga também os dados da demo)
+
+name: centralti-demo
+
+services:
+  centralti-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: centralti-demo:local
+    restart: unless-stopped
+    ports:
+      # Só a própria máquina enxerga. Nada de 0.0.0.0 no host.
+      - '127.0.0.1:${CENTRALTI_HOST_PORT:-8080}:8080'
+    environment:
+      CENTRALTI_DATA: /data
+      CENTRALTI_DEMO_USER: ${CENTRALTI_DEMO_USER:-demo}
+      # Sem valor padrão de propósito: a senha só existe no seu .env.
+      CENTRALTI_DEMO_PASSWORD: ${CENTRALTI_DEMO_PASSWORD:?defina CENTRALTI_DEMO_PASSWORD no .env (veja .env.example)}
+      CENTRALTI_WEB_ALLOW: ${CENTRALTI_WEB_ALLOW:-}
+      CENTRALTI_LOG_LEVEL: ${CENTRALTI_LOG_LEVEL:-info}
+    volumes:
+      # Volume NOMEADO, gerenciado pelo Docker. Nenhum bind mount do host.
+      - centralti-demo-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  centralti-demo-data:
