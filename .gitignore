@@ -13,3 +13,4 @@ tools/private-key.pem
 tools/*.pem
 tools/exemplo-licenca.txt
 license.key
+.env

@@ -1,0 +1,48 @@
+# Fora da imagem: tudo o que não é o servidor headless da demo.
+
+# Controle de versão, CI e editor
+.git
+.github
+.vscode
+.claude
+.gitattributes
+.gitignore
+
+# Dependências e builds locais (a imagem instala as suas com npm ci)
+node_modules
+dist
+out
+
+# App desktop (Electron) e documentação
+main.js
+preload.js
+assets
+docs
+test
+*.md
+!docker/README.md
+CHANGELOG.md
+
+# Ferramentas de lint/formatação
+eslint.config.js
+jsconfig.json
+.prettierrc.json
+.prettierignore
+
+# Segredos e dados: nada disto pode entrar na imagem
+.env
+.env.*
+!.env.example
+*.pem
+license.key
+*.log
+centralti-data.json
+web-users.json
+master.key
+ProgramData
+**/ProgramData
+
+# O próprio Docker
+Dockerfile
+compose.yaml
+.dockerignore
