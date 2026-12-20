@@ -13,6 +13,10 @@ painel de monitoramento.
 É um aplicativo de desktop **Electron** (Windows), local, sem servidor.
 Os dados ficam num arquivo JSON na sua máquina.
 
+## 🐳 Demo em Docker
+
+O CentralTI tem uma **demo reproduzível em Docker** (Dockerfile + Docker Compose) com **dados fictícios**, para conhecer a interface sem instalar o app. Ela sobe com Docker Compose definindo a variável `CENTRALTI_DEMO_PASSWORD` e fica acessível em http://127.0.0.1:8080 com o usuário `demo`. A demo não usa dados reais e não monitora a rede real — o monitoramento segue no aplicativo Windows. Passo a passo em [docker/README.md](docker/README.md).
+
 ---
 
 ## 📸 Telas
